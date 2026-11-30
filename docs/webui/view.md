@@ -114,6 +114,13 @@ Fixed dashboard cards are based on dashboard definitions and selected sources.
 The visible dashboard examples include global event rate and log source
 distribution.
 
+Available fields appear progressively: valid IndexedDB entries are shown first,
+then each missing source contributes its response independently. Source progress
+and pending/error recovery remain visible while ready fields are usable. Dashboard
+uses the same source picker as Apply Filters, including full deselection. Its
+selection is local after initialization; an empty selection runs no aggregations.
+See [Source fields](source-fields.md) for details.
+
 Ad-hoc aggregation lets an analyst pick an available field and run top values,
 top values by time, or rare values.
 

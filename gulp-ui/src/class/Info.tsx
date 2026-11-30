@@ -47,7 +47,7 @@ import { ingestWorkerManager } from "@/workers/IngestWorker.manager";
 import { translate } from "@/locales/core";
 import { WindowBridge } from "@/lib/WindowBridge";
 import { GulpIndexedDB } from "@/class/IndexedDB";
-import { sourceFieldResolver } from "@/class/SourceFieldCache";
+import { sourceFieldCache, sourceFieldResolver, SOURCE_FIELDS_INVALIDATED_EVENT, type SourceFieldFetcher } from "@/class/SourceFieldCache";
 import { requestStore } from "@/store/request.store";
 import { TimelineScaleStore } from "@/store/TimelineScale.store";
 import { DataWorker } from "@/workers/DataWorker.class";
@@ -1985,6 +1985,9 @@ export class Info implements InfoProps {
 				);
 			},
 			(m) => {
+				const sourceId = this._ingest_source_done_source_id(m);
+				const source = sourceId ? Source.Entity.id(this.app, sourceId) : undefined;
+				if (source) void this.source_fields_invalidate(source);
 				this._cleanup_ingest_source_done_loading(m);
 				this.sync().catch(() => {});
 			},
@@ -4246,6 +4249,63 @@ export class Info implements InfoProps {
 		);
 	};
 
+	/** Detached transport for cache misses; the main coordinator owns HTTP work. */
+	sourceFieldsTransport?: SourceFieldFetcher;
+
+	/** Invalidates persisted metadata and notifies all consumers after ingestion. */
+	source_fields_invalidate = async (source: Source.Type): Promise<void> => {
+		const server = Internal.Settings.server;
+		sourceFieldResolver.cancelSource(server, source);
+		await sourceFieldCache.invalidate(server, source);
+		window.dispatchEvent(new CustomEvent(SOURCE_FIELDS_INVALIDATED_EVENT, {
+			detail: { server, operationId: source.operation_id, sourceId: source.id },
+		}));
+	};
+
+	/** Reads selected source maps in one transaction without making HTTP calls. */
+	source_fields_cached = (sources: Source.Type[]): Promise<Array<Filter.Options | null>> =>
+		sourceFieldCache.getMany(Internal.Settings.server, sources);
+
+	/**
+	 * Loads one source map from IndexedDB or coordinated backend work.
+	 * @param source Source whose indexed fields are needed.
+	 * @param signal Optional cancellation for this consumer.
+	 * @returns Ready fields or an empty map if preparation is still pending.
+	 */
+	source_fields = async (source: Source.Type, signal?: AbortSignal): Promise<Filter.Options> => {
+		if (!this.sourceFieldsTransport && Source.Entity.isVirtual(source)) {
+			const maps = await Promise.all(source.id.split("-").slice(1).map((id) => {
+				const child = Source.Entity.id(this.app, id as Source.Id);
+				return child ? this.source_fields(child, signal) : Promise.resolve({});
+			}));
+			return Object.assign({}, ...maps) as Filter.Options;
+		}
+		if (this.sourceFieldsTransport) {
+			const cached = await sourceFieldCache.get(Internal.Settings.server, source);
+			if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+			return cached ?? this.sourceFieldsTransport(source, signal);
+		}
+		return sourceFieldResolver.getFields(Internal.Settings.server, source, async (file, requestSignal) => {
+			const response = await api<Filter.Options>("/query_fields_by_source", {
+				raw: true,
+				signal: requestSignal,
+				showErrorToast: false,
+				query: {
+					operation_id: file.operation_id,
+					context_id: file.context_id,
+					source_id: file.id,
+				},
+			});
+			if (requestSignal?.aborted) return {};
+			if (!response || response.status !== "success" || !response.data ||
+				typeof response.data !== "object" || Array.isArray(response.data) ||
+				!Object.values(response.data).every((type) => typeof type === "string")) {
+				throw new Error("Source field request failed");
+			}
+			return response.data;
+		}, signal);
+	};
+
 	/**
 	 * Fetches source field metadata with persistent IndexedDB caching.
 	 * @param file Source whose indexed fields should be returned.
@@ -4278,19 +4338,8 @@ export class Info implements InfoProps {
 			return result;
 		}
 
-		return sourceFieldResolver.getFields(
-			Internal.Settings.server,
-			file,
-			async (source) =>
-				(await api<Filter.Options>("/query_fields_by_source", {
-					query: {
-						operation_id: source.operation_id,
-						context_id: source.context_id,
-						source_id: source.id,
-						ws_id: this.app.general.ws_id,
-					},
-				})) ?? {},
-		);
+		// Existing one-shot consumers use an empty map when metadata is unavailable.
+		return this.source_fields(file).catch(() => ({}));
 	};
 
 	/**

@@ -1,10 +1,21 @@
+# v2.0.3
+
+Changes since `v2.0.2`.
+
+## Web UI
+
+- Fixed Dashboard source deselection and kept its selection local after opening.
+  Dashboard and Apply Filters now publish cached/source fields progressively,
+  reuse IndexedDB across detached windows, coordinate missing-field requests, and
+  recover pending mappings without caching empty responses.
+
 # v2.0.2
 
 Changes since `v2.0.1`.
 
 ## Web UI
 
-- Consolidated plugin loading, canvas helpers and scoped localization into the
+- Consolidated plugin custom loading, canvas helpers and scoped localization into the
   existing UI modules, keeping only the shared `v1.ts` contract. Compatible UI
   releases continue using previously compiled plugin bundles unchanged.
 
@@ -90,7 +101,6 @@ Changes since `v1.7.605`.
   `allow_unmapped`, and corrected per-element array type conversion.
 
 ## Web UI
-
 
 - moved Canvas rendering to a dedicated worker and added IndexedDB source-field
   caching, managed query cancellation, and viewport-prioritized refetching.
@@ -198,7 +208,7 @@ added `enhance_document_map` API to allow the UI to "color" different documents 
 ### plugins
 
 - plugins/pcap: massive improvements with 50+ protocols supported with metadata extraction, including:
-  
+
   ```text
   Application: HTTP, DNS, TLS, DHCP, DHCPv6, BOOTP, TFTP, SNMP, NTP, RADIUS, SSH (banner + KEX/version/disconnect layers), MGCP, Skinny (SCCP)
 
@@ -275,7 +285,7 @@ added `enhance_document_map` API to allow the UI to "color" different documents 
 - core/mapping: allowing aliasies to be applied post-mapping (`value_aliases` in the mapping files/definitions)
 - core/mapping: support for windows filetime for `timestamp` fields
 - core/api: added `query_aggregation` to the API to allow aggregation queries
-core/ws: better backpressure handling for higher loads
+  core/ws: better backpressure handling for higher loads
 
 ## plugins
 

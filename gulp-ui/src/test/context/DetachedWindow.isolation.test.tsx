@@ -1,3 +1,6 @@
+import type { Filter } from "@/entities/Filter";
+import { SourceFieldBridgeClient } from "@/class/SourceFieldBridgeClient";
+import { SourceFieldResolver } from "@/class/SourceFieldCache";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
@@ -22,7 +25,9 @@ let mockApp: App.Type;
 const mockDocsById = new Map<Doc.Id, Doc.Type>();
 const mockSetDialogsDocked = jest.fn();
 const mockSpawnBanner = jest.fn();
+let mockSourceFieldLoader: (source: Source.Type, signal?: AbortSignal) => Promise<Filter.Options> = async () => ({});
 const mockInfo = {
+	source_fields: (source: Source.Type, signal?: AbortSignal) => mockSourceFieldLoader(source, signal),
 	app: null as App.Type | null,
 	setInfoByKey: jest.fn(),
 	setTimelineFrame: jest.fn(),
@@ -664,4 +669,48 @@ describe("DetachedWindow coordinator client isolation", () => {
 		).toBe(true);
 		expect(notesMessages).toEqual([]);
 	});
+	it("coordinates field misses from main, Dashboard and Table on private channels", async () => {
+		const fields: Filter.Options = { "event.code": "keyword" };
+		const cached = new Map<Source.Id, Filter.Options>();
+		const resolver = new SourceFieldResolver({
+			get: async (_server, source) => cached.get(source.id) ?? null,
+			set: async (_server, source, value) => { cached.set(source.id, value); },
+		});
+		let complete!: (value: Filter.Options) => void;
+		const fetch = jest.fn<Promise<Filter.Options>, [Source.Type]>(() => new Promise((resolve) => { complete = resolve; }));
+		mockSourceFieldLoader = (source, signal) => resolver.getFields("server", source, fetch, signal);
+		const source = mockApp.target.files[0];
+		const mainRequest = mockSourceFieldLoader(source);
+		const clients: SourceFieldBridgeClient[] = [];
+		for (const kind of ["dashboard", "table"] as const) {
+			const opened = newlyOpenedWindow(() => kind === "dashboard"
+				? coordinator!.openDashboardWindow() : coordinator!.openTableWindow());
+			registerOpenedClient(opened, kind);
+			const url = new URL(opened.url);
+			let client!: SourceFieldBridgeClient;
+			const channel = retain(WindowBridge.createClient(url.searchParams.get("bridgeId")!,
+				url.searchParams.get("bridgeId")!, (message) => {
+					if (message.type === WindowBridge.MessageType.SOURCE_FIELDS_RESULT)
+						client.accept(message.payload as WindowBridge.SourceFieldsResultPayload);
+				}, url.searchParams.get("coordinatorId")!));
+			client = new SourceFieldBridgeClient(channel);
+			clients.push(client);
+		}
+		const cancelled = new AbortController();
+		const dashboardRequest = clients[0].getFields(source, cancelled.signal);
+		const dashboardCancelled = expect(dashboardRequest).rejects.toThrow("Aborted");
+		const tableRequest = clients[1].getFields(source);
+		await act(async () => { for (let index = 0;index < 20;index += 1) await Promise.resolve(); });
+		expect(fetch).toHaveBeenCalledTimes(1);
+		cancelled.abort();
+		await dashboardCancelled;
+		complete(fields);
+		expect(await mainRequest).toEqual(fields);
+		expect(await tableRequest).toEqual(fields);
+		// A re-opened requester reads the committed map without another HTTP call.
+		expect(await clients[0].getFields(source)).toEqual(fields);
+		expect(fetch).toHaveBeenCalledTimes(1);
+		clients.forEach((client) => client.cancel());
+	});
+
 });

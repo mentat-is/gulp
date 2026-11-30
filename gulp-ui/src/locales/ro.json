@@ -853,6 +853,10 @@
     "home.pluginConfigurations.updateFailed": "Nu s-a putut actualiza configurarea pluginului",
     "home.pluginConfigurations.readOnlyValue": "Această valoare nu poate fi editată în siguranță",
     "home.pluginConfigurations.default": "Implicită",
-    "hint.scrollCanvas": "to scroll the canvas up or down"
+    "hint.scrollCanvas": "to scroll the canvas up or down",
+    "sourceFields.progress": "Fields ready: {ready}/{total} sources",
+    "sourceFields.pending": "Mappings still being prepared: {count} sources",
+    "sourceFields.errors": "Fields unavailable: {count} sources",
+    "sourceFields.retry": "Retry unavailable sources"
   }
 }

@@ -1,3 +1,4 @@
+import { getSourceFieldRequestKey, sourceFieldResolver, SOURCE_FIELDS_INVALIDATED_EVENT, type SourceFieldInvalidation } from "@/class/SourceFieldCache";
 import React, {
 	createContext,
 	ReactNode,
@@ -508,6 +509,7 @@ function _({ children }: { children: ReactNode }) {
 	const { theme } = useTheme();
 	const windowsRef = useRef<Record<string, DetachedWindowRecord>>({});
 	const clientsRef = useRef<Map<string, DetachedClient>>(new Map());
+	const sourceFieldRequestsRef = useRef(new Map<string, AbortController>());
 	const pendingTableSourceRef = useRef<Map<string, Source.Id>>(new Map());
 	const dialogDescriptorRef =
 		useRef<WindowBridge.DetachedDialogDescriptor | null>(null);
@@ -1261,8 +1263,69 @@ function _({ children }: { children: ReactNode }) {
 	}, [recoverPersistedDetachedWindows, status]);
 
 	useEffect(() => {
+		/** Forwards field invalidations only to consumers of source field metadata. */
+		const invalidate = (event: Event): void => {
+			const payload = (event as CustomEvent<SourceFieldInvalidation>).detail;
+			if (!payload) return;
+			clientsRef.current.forEach((client) => {
+				if (client.kind === "dashboard" || client.kind === "table")
+					client.bridge.send(WindowBridge.MessageType.SOURCE_FIELDS_INVALIDATED, payload);
+			});
+		};
+		window.addEventListener(SOURCE_FIELDS_INVALIDATED_EVENT, invalidate);
+		return () => window.removeEventListener(SOURCE_FIELDS_INVALIDATED_EVENT, invalidate);
+	}, []);
+
+	// Field subscriptions belong to this operation/auth epoch, not to field storage.
+	useEffect(() => () => {
+		sourceFieldResolver.cancel();
+		sourceFieldRequestsRef.current.forEach((controller) => controller.abort());
+		sourceFieldRequestsRef.current.clear();
+	}, [status, app.general.server, app.general.user?.id, Operation.Entity.selected(app)?.id]);
+
+	useEffect(() => {
 		const handleBridgeMessage = (message: WindowBridge.Message): void => {
 			switch (message.type) {
+				case WindowBridge.MessageType.SOURCE_FIELDS_CANCEL: {
+					const { requestId } = message.payload as { requestId: string; };
+					const key = `${message.senderId}:${requestId}`;
+					sourceFieldRequestsRef.current.get(key)?.abort();
+					sourceFieldRequestsRef.current.delete(key);
+					break;
+				}
+				case WindowBridge.MessageType.SOURCE_FIELDS_REQUEST: {
+					const payload = message.payload as WindowBridge.SourceFieldsRequestPayload;
+					const client = clientsRef.current.get(message.senderId);
+					if (!client) break;
+					const source = appRef.current.target.files.find((item) =>
+						item.selected && item.id === payload.sourceId &&
+						item.operation_id === payload.operationId && item.context_id === payload.contextId);
+					if (statusRef.current !== "active" || !source ||
+						getSourceFieldRequestKey("", source) !== payload.revision) {
+						client.bridge.send(WindowBridge.MessageType.SOURCE_FIELDS_RESULT,
+							{ requestId: payload.requestId, status: "error" });
+						break;
+					}
+					const key = `${message.senderId}:${payload.requestId}`;
+					sourceFieldRequestsRef.current.get(key)?.abort();
+					const controller = new AbortController();
+					sourceFieldRequestsRef.current.set(key, controller);
+					void infoRef.current.source_fields(source, controller.signal).then((fields) => {
+						if (controller.signal.aborted || clientsRef.current.get(client.id) !== client) return;
+						client.bridge.send(WindowBridge.MessageType.SOURCE_FIELDS_RESULT,
+							Object.keys(fields).length > 0
+								? { requestId: payload.requestId, status: "ready", fields }
+								: { requestId: payload.requestId, status: "pending" });
+					}, () => {
+						if (clientsRef.current.get(client.id) === client)
+							client.bridge.send(WindowBridge.MessageType.SOURCE_FIELDS_RESULT,
+								{ requestId: payload.requestId, status: controller.signal.aborted ? "pending" : "error" });
+					}).finally(() => {
+						if (sourceFieldRequestsRef.current.get(key) === controller)
+							sourceFieldRequestsRef.current.delete(key);
+					});
+					break;
+				}
 				case WindowBridge.MessageType.NAVIGATE_TO_EVENT: {
 					const { docId, operationId } =
 						message.payload as WindowBridge.NavigateToEventPayload;
@@ -1472,6 +1535,12 @@ function _({ children }: { children: ReactNode }) {
 					break;
 				}
 				case WindowBridge.MessageType.DETACHED_CLOSED: {
+					sourceFieldRequestsRef.current.forEach((controller, key) => {
+						if (key.startsWith(`${message.senderId}:`)) {
+							controller.abort();
+							sourceFieldRequestsRef.current.delete(key);
+						}
+					});
 					const record = Object.values(windowsRef.current).find(
 						(windowRecord) =>
 							windowRecord.bridgeId === message.senderId,

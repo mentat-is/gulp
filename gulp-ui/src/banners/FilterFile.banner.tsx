@@ -1,3 +1,5 @@
+import { useSourceFields } from "@/hooks/useSourceFields";
+import { SourceFieldsStatus } from "@/components/SourceFieldsStatus";
 import s from "./styles/FilterFileBanner.module.css";
 import { Banner } from "@/ui/Banner";
 import { Application } from "@/context/Application.context";
@@ -94,8 +96,11 @@ export function FilterFileBanner({
 	const [isManual, setIsManual] = useState<boolean>(!!initQuery?.isManual);
 
 	// Available field keys and their OpenSearch types for the query builder
-	const [keys, setKeys] = useState<string[]>(initKeys ?? []);
-	const [fieldTypeMap, setFieldTypeMap] = useState<Record<string, string>>({});
+	const sourceFields = useSourceFields(files);
+	const { fieldTypeMap } = sourceFields;
+	const isInitialScope = files.map((file) => file.id).sort().join(",") ===
+		initSources.map((file) => file.id).sort().join(",");
+	const keys = sourceFields.ready === 0 && isInitialScope ? initKeys ?? [] : sourceFields.fieldKeys;
 
 	// Refs for tracking file selection changes
 	const isFirstRun = useRef(true);
@@ -196,7 +201,7 @@ export function FilterFileBanner({
 			const newFiles = newIds.map((id) => Source.Entity.id(app, id));
 			setFiles(newFiles);
 
-			const newIdsStr = newIds.sort().join(",");
+			const newIdsStr = [...newIds].sort().join(",");
 			if (newIdsStr !== prevFileIds.current) {
 				if (isManual) {
 					toast.info(t("filterFile.queryResetSource"));
@@ -300,39 +305,6 @@ export function FilterFileBanner({
 		getCleanBase,
 	]);
 
-	/**
-	 * Loads available field keys and their types for the query builder dropdowns.
-	 * Fetches from each selected file's event_keys and merges results.
-	 */
-	useEffect(() => {
-		if (initKeys?.length) {
-			setKeys(initKeys);
-			return;
-		}
-
-		let cancelled = false;
-		(async () => {
-			const set = new Set<string>();
-			const map: Record<string, string> = {};
-			await Promise.all(
-				files.map(async (file) => {
-					const fileKeys = await Info.event_keys(file);
-					Object.entries(fileKeys).forEach(([k, t]) => {
-						set.add(k);
-						map[k] = t as string;
-					});
-				}),
-			);
-			if (!cancelled) {
-				const sortedKeys = [...set].sort((a, b) => a.localeCompare(b));
-				setKeys(sortedKeys);
-				setFieldTypeMap(map);
-			}
-		})();
-		return () => {
-			cancelled = true;
-		};
-	}, [Info, files, initKeys]);
 
 	/** Updates the filters array within the query state. */
 	const setFilters = useCallback(
@@ -388,6 +360,7 @@ export function FilterFileBanner({
 	 * 5. Re-render and close the banner
 	 */
 	const submit = useCallback(async () => {
+		if (files.length === 0) return;
 		const finalQuery = getFinalQuery();
 		if (!finalQuery) return;
 
@@ -446,10 +419,11 @@ export function FilterFileBanner({
 				icon="Check"
 				variant="secondary"
 				loading={loading}
+				disabled={files.length === 0}
 				onClick={submit}
 			/>
 		),
-		[loading, submit],
+		[loading, submit, files.length],
 	);
 
 	const QueryStringPart = useMemo(
@@ -495,6 +469,7 @@ export function FilterFileBanner({
 	 * the user can return to this banner with their configuration intact.
 	 */
 	const previewCurrentFilterButtonClickHandler = useCallback(() => {
+		if (files.length === 0) return;
 		const finalQuery = getFinalQuery();
 		if (!finalQuery) return;
 
@@ -630,7 +605,7 @@ export function FilterFileBanner({
 			title={t("filterFile.title")}
 			done={Done}
 			side={
-				!isManual ? (
+				!isManual && files.length > 0 ? (
 					<OpenSearchQueryBuilder.Preview query={queryWithFlaggedEvents} />
 				) : null
 			}
@@ -655,6 +630,7 @@ export function FilterFileBanner({
 					[fileIds, handleSourceChange],
 				)}
 
+				<SourceFieldsStatus metadata={sourceFields} />
 				<Tabs
 					value={String(isManual)}
 					onValueChange={(v) => setIsManual(v === "true")}

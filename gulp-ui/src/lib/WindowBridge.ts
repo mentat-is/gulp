@@ -1,3 +1,5 @@
+import type { SourceFieldInvalidation } from "@/class/SourceFieldCache";
+import type { Filter } from "@/entities/Filter";
 /**
  * WindowBridge — BroadcastChannel-based communication layer for detached windows.
  *
@@ -47,6 +49,10 @@ export namespace WindowBridge {
    * Message types for cross-window communication.
    */
   export enum MessageType {
+    SOURCE_FIELDS_INVALIDATED = 'SOURCE_FIELDS_INVALIDATED',
+    SOURCE_FIELDS_REQUEST = 'SOURCE_FIELDS_REQUEST',
+    SOURCE_FIELDS_CANCEL = 'SOURCE_FIELDS_CANCEL',
+    SOURCE_FIELDS_RESULT = 'SOURCE_FIELDS_RESULT',
     /** Main → Detached: Atomic, capability-scoped initial state */
     DETACHED_BOOTSTRAP = 'DETACHED_BOOTSTRAP',
     /** Main → Detached: Selected operation/source/context state changed */
@@ -412,7 +418,25 @@ export namespace WindowBridge {
   }
 
 
+  /** One source revision requested on a registered client's private channel. */
+  export interface SourceFieldsRequestPayload {
+    requestId: string;
+    operationId: Operation.Id;
+    contextId: Source.Type['context_id'];
+    sourceId: Source.Id;
+    revision: string;
+  }
+
+  /** A completed map, pending backend preparation, or a source-local failure. */
+  export type SourceFieldsResultPayload = {
+    requestId: string;
+  } & ({ status: 'ready'; fields: Filter.Options; } | { status: 'pending' | 'error'; });
+
   export type MessagePayload = {
+    [MessageType.SOURCE_FIELDS_INVALIDATED]: SourceFieldInvalidation;
+    [MessageType.SOURCE_FIELDS_REQUEST]: SourceFieldsRequestPayload;
+    [MessageType.SOURCE_FIELDS_CANCEL]: { requestId: string; };
+    [MessageType.SOURCE_FIELDS_RESULT]: SourceFieldsResultPayload;
     [MessageType.DETACHED_BOOTSTRAP]: DetachedBootstrapPayload
     [MessageType.CONTEXT_SNAPSHOT]: ContextSnapshotPayload
     [MessageType.QUERY_CONTEXT]: QueryContextPayload

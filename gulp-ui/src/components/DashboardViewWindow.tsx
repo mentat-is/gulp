@@ -1,3 +1,5 @@
+import { useSourceFields } from "@/hooks/useSourceFields";
+import { SourceFieldsStatus } from "@/components/SourceFieldsStatus";
 import {
 	memo,
 	startTransition,
@@ -125,7 +127,6 @@ const DASHBOARD_MAX_CHART_BUCKETS = 500;
 const DASHBOARD_FIELD_NORMALIZATION_CHUNK_SIZE = 1000;
 const EMPTY_VALUE_ROWS: AggregationTableRow[] = [];
 const EMPTY_TIME_ROWS: TimeAggregationTableRow[] = [];
-const DASHBOARD_FIELD_METADATA_CONCURRENCY = 4;
 const DASHBOARD_CARD_AGGREGATION_CONCURRENCY = 3;
 const FIELD_AGGREGATION_EXCLUDED_PREFIXES = ["gulp.unmapped", "gulp.enriched"];
 const CALENDAR_INTERVAL_UNITS = new Set([
@@ -140,36 +141,6 @@ const CALENDAR_INTERVAL_UNITS = new Set([
 const CALENDAR_INTERVAL_VALUE_PATTERN = /^1\d*(?:M|q|y)$/;
 const FIXED_INTERVAL_VALUE_PATTERN = /^\d+(?:ms|s|m|h|d)$/;
 let fixedDashboardDefinitionsPromise: Promise<DashboardDefinition[]> | null = null;
-
-/**
- * Runs async work across a list with a fixed concurrency limit.
- * @param items Items to process.
- * @param concurrency Maximum number of active tasks.
- * @param task Async task for one item.
- * @returns Ordered results matching the input list.
- */
-async function runWithConcurrency<TItem, TResult>(
-	items: TItem[],
-	concurrency: number,
-	task: (item: TItem, index: number) => Promise<TResult>,
-): Promise<TResult[]> {
-	const results: TResult[] = [];
-	let nextIndex = 0;
-
-	const workers = Array.from(
-		{ length: Math.min(concurrency, items.length) },
-		async () => {
-			while (nextIndex < items.length) {
-				const index = nextIndex;
-				nextIndex += 1;
-				results[index] = await task(items[index], index);
-			}
-		},
-	);
-
-	await Promise.all(workers);
-	return results;
-}
 
 /**
  * Creates a FIFO promise scheduler for limiting dashboard request fanout.
@@ -329,16 +300,16 @@ function resolveInitialRange(
 }
 
 /**
- * Creates the initial filter state used by the Data Explorer.
+ * Copies selected source IDs into the initial Data Explorer filter state.
  *
  * @param sources - Selected operation sources used to derive the default time range.
- * @returns Empty global filters scoped to the operation time range.
+ * @returns Global filters scoped to the initial sources and operation time range.
  */
 function createInitialFilterState(
 	sources: Source.Type[],
 ): AnalyticsFilterState {
 	return {
-		sourceIds: [],
+		sourceIds: sources.map((source) => source.id),
 		range: resolveInitialRange(sources),
 		textFilter: "",
 		filters: [],
@@ -439,27 +410,6 @@ function useSemanticValue<T>(value: T, signature: string): T {
 }
 
 /**
- * Checks whether two string/number records contain the same values.
- *
- * @param left - First record to compare.
- * @param right - Second record to compare.
- * @returns True when both records have identical keys and values.
- */
-function areRecordsEqual<T extends string | number>(
-	left: Record<string, T>,
-	right: Record<string, T>,
-): boolean {
-	const leftKeys = Object.keys(left);
-	const rightKeys = Object.keys(right);
-
-	if (leftKeys.length !== rightKeys.length) {
-		return false;
-	}
-
-	return leftKeys.every((key) => left[key] === right[key]);
-}
-
-/**
  * Resolves the static display color used for source-labelled dashboard buckets.
  *
  * @param source - Source represented by an aggregation bucket.
@@ -483,17 +433,15 @@ function resolveDashboardSourceColor(
  * @param operationId - Selected operation identifier.
  * @param filterState - Global or dashboard-local filter state.
  * @param fieldTypeMap - Field type map used by the query builder conversion helpers.
- * @param defaultSourceIds - Source IDs selected in the main operation view.
- * @returns OpenSearch bool query object.
+ * @returns Scoped OpenSearch bool query, or match_none for an empty selection.
  */
 function buildAnalyticsQuery(
 	operationId: Operation.Id,
 	filterState: AnalyticsFilterState,
 	fieldTypeMap: Record<string, string>,
-	defaultSourceIds: Source.Id[] = [],
 ): Record<string, unknown> {
-	const sourceIds =
-		filterState.sourceIds.length > 0 ? filterState.sourceIds : defaultSourceIds;
+	const sourceIds = filterState.sourceIds;
+	if (sourceIds.length === 0) return { match_none: {} };
 	const bool: Record<
 		OpenSearchQueryBuilder.Operator,
 		Record<string, unknown>[]
@@ -959,30 +907,25 @@ function readChartPalette(documentRef: Document): ChartPalette {
 /**
  * Renders global or card-local dashboard filter fields.
  *
- * @param props - Filter state, available field keys, and optional source selector data.
+ * @param props - Filter state, available sources, and portal container.
  */
 function DashboardFilterEditor({
 	filterState,
 	setFilterState,
-	fieldKeys,
 	container,
 	availableSources,
-	inheritedSourceIds = [],
 	showSourceSelector = true,
 }: {
 	filterState: AnalyticsFilterState;
 	setFilterState: React.Dispatch<React.SetStateAction<AnalyticsFilterState>>;
-	fieldKeys: string[];
 	container: HTMLDivElement | null;
 	availableSources?: Source.Type[];
-	inheritedSourceIds?: Source.Id[];
 	showSourceSelector?: boolean;
 }) {
 	const { t } = Locale.use();
-	const selectedSourceIds =
-		filterState.sourceIds.length > 0
-			? filterState.sourceIds
-			: inheritedSourceIds;
+	const selectedSourceIds = filterState.sourceIds;
+	const editorFields = useSourceFields((availableSources ?? []).filter((source) => selectedSourceIds.includes(source.id)));
+
 
 	const setSelectedSources = useCallback(
 		(action: React.SetStateAction<Source.Id[]>) => {
@@ -1042,6 +985,7 @@ function DashboardFilterEditor({
 					/>
 				</div>
 			) : null}
+			<SourceFieldsStatus metadata={editorFields} />
 			<div className={s.timeGrid}>
 				<Input
 					label={t("common.from")}
@@ -1073,7 +1017,7 @@ function DashboardFilterEditor({
 			<OpenSearchQueryBuilder.Query.Filters
 				filters={filterState.filters}
 				setFilters={setFilters}
-				keys={fieldKeys}
+				keys={editorFields.fieldKeys}
 				container={container}
 			/>
 		</Stack>
@@ -1089,19 +1033,15 @@ function DashboardFilterBanner({
 	title,
 	initialFilterState,
 	onApply,
-	fieldKeys,
 	container,
 	availableSources,
-	inheritedSourceIds,
 	showSourceSelector,
 }: {
 	title: string;
 	initialFilterState: AnalyticsFilterState;
 	onApply: (filterState: AnalyticsFilterState) => void;
-	fieldKeys: string[];
 	container: HTMLDivElement | null;
 	availableSources?: Source.Type[];
-	inheritedSourceIds?: Source.Id[];
 	showSourceSelector: boolean;
 }) {
 	const { destroyBanner } = Application.use();
@@ -1138,10 +1078,8 @@ function DashboardFilterBanner({
 				<DashboardFilterEditor
 					filterState={draftFilterState}
 					setFilterState={setDraftFilterState}
-					fieldKeys={fieldKeys}
 					container={container}
 					availableSources={availableSources}
-					inheritedSourceIds={inheritedSourceIds}
 					showSourceSelector={showSourceSelector}
 				/>
 			</TooltipProvider>
@@ -1157,24 +1095,17 @@ function DashboardFilterBanner({
 function DashboardFilterControls({
 	filterState,
 	setFilterState,
-	fieldKeys,
 	container,
 	availableSources,
-	inheritedSourceIds = [],
 }: {
 	filterState: AnalyticsFilterState;
 	setFilterState: React.Dispatch<React.SetStateAction<AnalyticsFilterState>>;
-	fieldKeys: string[];
 	container: HTMLDivElement | null;
 	availableSources?: Source.Type[];
-	inheritedSourceIds?: Source.Id[];
 }) {
 	const { spawnBanner } = Application.use();
 	const { t } = Locale.use();
-	const selectedSourceIds =
-		filterState.sourceIds.length > 0
-			? filterState.sourceIds
-			: inheritedSourceIds;
+	const selectedSourceIds = filterState.sourceIds;
 
 	/**
 	 * Updates the global source selection while preserving the rest of the filters.
@@ -1209,10 +1140,8 @@ function DashboardFilterControls({
 						sourceIds: prev.sourceIds,
 					}))
 				}
-				fieldKeys={fieldKeys}
 				container={container}
 				availableSources={availableSources}
-				inheritedSourceIds={inheritedSourceIds}
 				showSourceSelector={false}
 			/>,
 			"table",
@@ -1220,9 +1149,7 @@ function DashboardFilterControls({
 	}, [
 		availableSources,
 		container,
-		fieldKeys,
 		filterState,
-		inheritedSourceIds,
 		setFilterState,
 		spawnBanner,
 		t,
@@ -1439,12 +1366,10 @@ interface DashboardCardProps {
 	dashboard: DashboardDefinition;
 	globalFilterState: AnalyticsFilterState;
 	fieldTypeMap: Record<string, string>;
-	fieldKeys: string[];
 	container: HTMLDivElement | null;
 	palette: ChartPalette;
 	sourceNameById: Map<string, string>;
 	sourceColorById: Map<string, string>;
-	defaultSourceIds: Source.Id[];
 	availableSources: Source.Type[];
 }
 
@@ -1457,12 +1382,10 @@ const DashboardCard = memo(function DashboardCard({
 	dashboard,
 	globalFilterState,
 	fieldTypeMap,
-	fieldKeys,
 	container,
 	palette,
 	sourceNameById,
 	sourceColorById,
-	defaultSourceIds,
 	availableSources,
 }: DashboardCardProps) {
 	const { Info, app, spawnBanner } = Application.use();
@@ -1475,25 +1398,39 @@ const DashboardCard = memo(function DashboardCard({
 	const [localFilterState, setLocalFilterState] =
 		useState<AnalyticsFilterState>(globalFilterState);
 	const operation = Operation.Entity.selected(app);
+	const previousCardOperationId = useRef(operation?.id);
+	const availableSourceSignature = serializeSourceIds(availableSources.map((source) => source.id));
+	useEffect(() => {
+		if (previousCardOperationId.current !== operation?.id) {
+			previousCardOperationId.current = operation?.id;
+			setLocalFilterState(globalFilterState);
+			setCustomFiltersEnabled(false);
+			return;
+		}
+		setLocalFilterState((previous) => {
+			const sourceIds = previous.sourceIds.filter((id) => availableSources.some((source) => source.id === id));
+			return sourceIds.length === previous.sourceIds.length ? previous : { ...previous, sourceIds };
+		});
+	}, [operation?.id, availableSourceSignature]);
 	const activeFilterState = customFiltersEnabled
 		? localFilterState
 		: globalFilterState;
+	const customSourceFields = useSourceFields(customFiltersEnabled
+		? availableSources.filter((source) => activeFilterState.sourceIds.includes(source.id)) : []);
+	const activeFieldTypeMap = customFiltersEnabled ? customSourceFields.fieldTypeMap : fieldTypeMap;
 	const operationId = operation?.id;
 	const activeFilterSignature = useMemo(
 		() => serializeFilterState(activeFilterState),
 		[activeFilterState],
 	);
-	const defaultSourceIdsSignature = useMemo(
-		() => serializeSourceIds(defaultSourceIds),
-		[defaultSourceIds],
-	);
+
 	const dashboardAggregationSignature = useMemo(
 		() => serializeDashboardAggregations(dashboard),
 		[dashboard],
 	);
 	const relevantFieldTypesSignature = useMemo(
-		() => serializeRelevantFieldTypes(activeFilterState, fieldTypeMap),
-		[activeFilterState, fieldTypeMap],
+		() => serializeRelevantFieldTypes(activeFilterState, activeFieldTypeMap),
+		[activeFilterState, activeFieldTypeMap],
 	);
 	const loadFailedTextRef = useRef(t("dashboard.loadFailed"));
 
@@ -1517,10 +1454,8 @@ const DashboardCard = memo(function DashboardCard({
 					setLocalFilterState(draftFilterState);
 					setCustomFiltersEnabled(true);
 				}}
-				fieldKeys={fieldKeys}
 				container={container}
 				availableSources={availableSources}
-				inheritedSourceIds={defaultSourceIds}
 				showSourceSelector
 			/>,
 			"table",
@@ -1530,8 +1465,6 @@ const DashboardCard = memo(function DashboardCard({
 		container,
 		customFiltersEnabled,
 		dashboard.name,
-		defaultSourceIds,
-		fieldKeys,
 		globalFilterState,
 		localFilterState,
 		spawnBanner,
@@ -1568,12 +1501,16 @@ const DashboardCard = memo(function DashboardCard({
 	}, [resetCustomFiltersToGlobal]);
 
 	useEffect(() => {
-		if (!operationId) return;
+		if (!operationId || activeFilterState.sourceIds.length === 0 ||
+			activeFilterState.sourceIds.some((id) => !availableSources.some((source) => source.id === id))) {
+			setChartBuckets([]);
+			setLoading(false);
+			return;
+		}
 		const query = buildAnalyticsQuery(
 			operationId,
 			activeFilterState,
-			fieldTypeMap,
-			defaultSourceIds,
+			activeFieldTypeMap,
 		);
 		const body = buildDashboardAggregationBody(dashboard, query);
 		if (!body) return;
@@ -1630,7 +1567,6 @@ const DashboardCard = memo(function DashboardCard({
 		dashboard.dashboard,
 		dashboard.id,
 		dashboardAggregationSignature,
-		defaultSourceIdsSignature,
 		operationId,
 		relevantFieldTypesSignature,
 	]);
@@ -1799,19 +1735,15 @@ export function DashboardViewWindow({ onClose }: DashboardViewWindow.Props) {
 		() =>
 			Source.Entity.pins(
 				app.target.files.filter(
-					(source) => source.selected,
+					(source) => source.selected && source.operation_id === operation?.id,
 				),
 			),
-		[app.target.files],
+		[app.target.files, operation?.id],
 	);
 	const [filterState, setFilterState] = useState<AnalyticsFilterState>(() =>
 		createInitialFilterState(operationSources),
 	);
 	const previousOperationIdRef = useRef<Operation.Id | undefined>(operation?.id);
-	const [fieldTypeMap, setFieldTypeMap] = useState<Record<string, string>>({});
-	const [fieldSourceCounts, setFieldSourceCounts] = useState<
-		Record<string, number>
-	>({});
 	const [dashboards, setDashboards] = useState<DashboardDefinition[]>([]);
 	const [selectedField, setSelectedField] = useState<string | null>(null);
 	const [aggregationFunction, setAggregationFunction] =
@@ -1842,10 +1774,6 @@ export function DashboardViewWindow({ onClose }: DashboardViewWindow.Props) {
 		() => readChartPalette(currentDocument),
 		[currentDocument, app.timeline.renderVersion],
 	);
-	const fieldKeys = useMemo(
-		() => Object.keys(fieldTypeMap).sort((a, b) => a.localeCompare(b)),
-		[fieldTypeMap],
-	);
 	const sourceNameById = useMemo(
 		() => new Map(app.target.files.map((source) => [source.id, source.name])),
 		[app.target.files],
@@ -1874,11 +1802,8 @@ export function DashboardViewWindow({ onClose }: DashboardViewWindow.Props) {
 		[operationSourceIds],
 	);
 	const fieldMetadataSourceIds = useMemo(
-		() =>
-			filterState.sourceIds.length > 0
-				? filterState.sourceIds
-				: operationSourceIds,
-		[filterState.sourceIds, operationSourceIds],
+		() => filterState.sourceIds,
+		[filterState.sourceIds],
 	);
 	const fieldMetadataSourceIdsSignature = useMemo(
 		() => serializeSourceIds(fieldMetadataSourceIds),
@@ -1897,6 +1822,8 @@ export function DashboardViewWindow({ onClose }: DashboardViewWindow.Props) {
 		fieldMetadataSources,
 		fieldMetadataSignature,
 	);
+	const sourceFields = useSourceFields(stableFieldMetadataSources);
+	const { fieldTypeMap, fieldSourceCounts, fieldKeys } = sourceFields;
 	const dashboardExtensions = useMemo(
 		() => Extension.getBySlot(extensions, Extension.Slot.DashboardView),
 		[extensions],
@@ -1908,9 +1835,8 @@ export function DashboardViewWindow({ onClose }: DashboardViewWindow.Props) {
 		previousOperationIdRef.current = operation?.id;
 
 		setFilterState((prev) => {
-			const sourceIds = prev.sourceIds.filter((id) =>
-				operationSources.some((source) => source.id === id),
-			);
+			const sourceIds = isOperationChanged ? operationSources.map((source) => source.id)
+				: prev.sourceIds.filter((id) => operationSources.some((source) => source.id === id));
 			const range = isOperationChanged
 				? resolveInitialRange(operationSources)
 				: prev.range;
@@ -1970,42 +1896,6 @@ export function DashboardViewWindow({ onClose }: DashboardViewWindow.Props) {
 		};
 	}, [Info]);
 
-	useEffect(() => {
-		let cancelled = false;
-		runWithConcurrency(
-			stableFieldMetadataSources,
-			DASHBOARD_FIELD_METADATA_CONCURRENCY,
-			(source) => Info.event_keys(source),
-		)
-			.then((fieldMaps) => {
-				if (cancelled) return;
-				const nextFieldTypeMap: Record<string, string> = {};
-				const nextCounts: Record<string, number> = {};
-
-				fieldMaps.forEach((fieldMap) => {
-					Object.entries(fieldMap).forEach(([field, type]) => {
-						nextFieldTypeMap[field] = String(type);
-						nextCounts[field] = (nextCounts[field] ?? 0) + 1;
-					});
-				});
-
-				setFieldTypeMap((prev) =>
-					areRecordsEqual(prev, nextFieldTypeMap) ? prev : nextFieldTypeMap,
-				);
-				setFieldSourceCounts((prev) =>
-					areRecordsEqual(prev, nextCounts) ? prev : nextCounts,
-				);
-			})
-			.catch(() => {
-				if (cancelled) return;
-				setFieldTypeMap({});
-				setFieldSourceCounts({});
-			});
-
-		return () => {
-			cancelled = true;
-		};
-	}, [Info, stableFieldMetadataSources]);
 
 	const fieldRows = useMemo<FieldInfoRow[]>(
 		() =>
@@ -2016,6 +1906,24 @@ export function DashboardViewWindow({ onClose }: DashboardViewWindow.Props) {
 			})),
 		[fieldKeys, fieldSourceCounts, fieldTypeMap],
 	);
+
+	useEffect(() => {
+		fieldAggregationControllerRef.current?.abort();
+		fieldAggregationControllerRef.current = null;
+		setAggregationLoading(false);
+		setFieldAggregationResult(null);
+		setSelectedField(null);
+	}, [operation?.id, fieldMetadataSourceIdsSignature]);
+
+	useEffect(() => {
+		if (selectedField && !fieldKeys.includes(selectedField)) {
+			fieldAggregationControllerRef.current?.abort();
+			fieldAggregationControllerRef.current = null;
+			setAggregationLoading(false);
+			setFieldAggregationResult(null);
+			setSelectedField(null);
+		}
+	}, [fieldKeys, selectedField]);
 
 	/**
 	 * Reads current aggregation controls and converts them into query-safe values.
@@ -2055,12 +1963,11 @@ export function DashboardViewWindow({ onClose }: DashboardViewWindow.Props) {
 			nextAggregationFunction: AggregationFunction,
 			options: ReturnType<typeof getFieldAggregationOptions>,
 		) => {
-			if (!operation || !isFieldAggregationAllowed(field)) return;
+			if (!operation || filterState.sourceIds.length === 0 || !isFieldAggregationAllowed(field)) return;
 			const query = buildAnalyticsQuery(
 				operation.id,
 				filterState,
 				fieldTypeMap,
-				operationSourceIds,
 			);
 			const body = buildFieldAggregationBody(
 				query,
@@ -2267,14 +2174,13 @@ export function DashboardViewWindow({ onClose }: DashboardViewWindow.Props) {
 							<DashboardFilterControls
 								filterState={filterState}
 								setFilterState={setFilterState}
-								fieldKeys={fieldKeys}
 								container={container}
 								availableSources={operationSources}
-								inheritedSourceIds={operationSourceIds}
 							/>
 						</div>
 						<div className={s.panel}>
 							<h4>{t("dashboard.availableFields")}</h4>
+							<SourceFieldsStatus metadata={sourceFields} />
 							{fieldRows.length > 0 ? (
 								<DashboardFieldList
 									rows={fieldRows}
@@ -2307,12 +2213,10 @@ export function DashboardViewWindow({ onClose }: DashboardViewWindow.Props) {
 											dashboard={dashboard}
 											globalFilterState={filterState}
 											fieldTypeMap={fieldTypeMap}
-											fieldKeys={fieldKeys}
 											container={container}
 											palette={palette}
 											sourceNameById={sourceNameById}
 											sourceColorById={sourceColorById}
-											defaultSourceIds={operationSourceIds}
 											availableSources={operationSources}
 										/>
 									))

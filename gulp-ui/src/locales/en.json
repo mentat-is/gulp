@@ -853,6 +853,10 @@
     "home.pluginConfigurations.updateFailed": "Failed updating plugin configuration",
     "home.pluginConfigurations.readOnlyValue": "This value cannot be edited safely",
     "home.pluginConfigurations.default": "Default",
-    "hint.scrollCanvas": "to scroll the canvas up or down"
+    "hint.scrollCanvas": "to scroll the canvas up or down",
+    "sourceFields.progress": "Fields ready: {ready}/{total} sources",
+    "sourceFields.pending": "Mappings still being prepared: {count} sources",
+    "sourceFields.errors": "Fields unavailable: {count} sources",
+    "sourceFields.retry": "Retry unavailable sources"
   }
 }

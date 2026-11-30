@@ -245,7 +245,14 @@ Backend requests are keyed by query meaning rather than React object identity:
   page cursors. A semantic change or window close aborts the active load and
   closes the PIT best-effort; late responses are ignored.
 - Dashboard uses deterministic filter and source-metadata signatures for field
-  discovery and aggregation requests.
+  discovery and aggregation requests. Dashboard and Apply Filters read their
+  IndexedDB source-field entries in batches and publish fields progressively.
+  Cache misses from detached clients use correlated `SOURCE_FIELDS_REQUEST`,
+  `SOURCE_FIELDS_RESULT`, and `SOURCE_FIELDS_CANCEL` messages on private channels.
+  The main resolver shares same-revision work with its own consumers and limits
+  HTTP attempts to four concurrently. `SOURCE_FIELDS_INVALIDATED` forwards
+  ingestion invalidations to Dashboard/Table clients; completed maps are stored
+  only in IndexedDB. See [Source fields](source-fields.md).
 - Event Dialog keys detail loading by operation and event ID. It aborts stale
   loads, caches recently viewed details, and does not repeat `/query_single_id`
   when an equivalent bridge update rerenders the Dialog.

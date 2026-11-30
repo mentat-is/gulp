@@ -1,3 +1,5 @@
+import { SOURCE_FIELDS_INVALIDATED_EVENT, type SourceFieldInvalidation } from "@/class/SourceFieldCache";
+import { SourceFieldBridgeClient } from "@/class/SourceFieldBridgeClient";
 /**
  * Lightweight Application context for independently rendered detached windows.
  *
@@ -268,6 +270,7 @@ export function DetachedAppProvider({
 	const selectedSourceIdsRef = useRef<Source.Id[]>([]);
 	const controlBridgeRef = useRef<WindowBridge.Bridge | null>(null);
 	const privateBridgeRef = useRef<WindowBridge.Bridge | null>(null);
+	const sourceFieldClientRef = useRef<SourceFieldBridgeClient | null>(null);
 	const tableSyncEnabledRef = useRef(false);
 	const notesRenderedSyncEnabledRef = useRef(false);
 	const assistantConnectionRef = useRef<{
@@ -631,6 +634,13 @@ export function DetachedAppProvider({
 	useEffect(() => {
 		const bridge = WindowBridge.createClient(bridgeId, bridgeId, (message) => {
 			switch (message.type) {
+				case WindowBridge.MessageType.SOURCE_FIELDS_INVALIDATED:
+					detachedDocument.defaultView?.dispatchEvent(new CustomEvent<SourceFieldInvalidation>(
+						SOURCE_FIELDS_INVALIDATED_EVENT, { detail: message.payload as SourceFieldInvalidation }));
+					break;
+				case WindowBridge.MessageType.SOURCE_FIELDS_RESULT:
+					sourceFieldClientRef.current?.accept(message.payload as WindowBridge.SourceFieldsResultPayload);
+					break;
 				case WindowBridge.MessageType.DETACHED_BOOTSTRAP:
 					applyBootstrap(
 						message.payload as WindowBridge.DetachedBootstrapPayload,
@@ -706,6 +716,7 @@ export function DetachedAppProvider({
 					const payload =
 						message.payload as WindowBridge.MainContextStatusPayload;
 					const reconnectRequired = payload.reconnectRequired === true;
+					if (payload.status !== "active" || reconnectRequired) sourceFieldClientRef.current?.cancel();
 					awaitingBootstrapRef.current = reconnectRequired;
 					detachedStatusRef.current = payload.status;
 					setAwaitingBootstrap(reconnectRequired);
@@ -723,10 +734,16 @@ export function DetachedAppProvider({
 			}
 		}, coordinatorId);
 		privateBridgeRef.current = bridge;
+		const sourceFieldClient = new SourceFieldBridgeClient(bridge);
+		sourceFieldClientRef.current = sourceFieldClient;
+		instance.sourceFieldsTransport = sourceFieldClient.getFields;
 		const unregisterPrivateActionSender =
 			WindowBridge.registerPrivateActionSender(coordinatorId, bridge);
 
 		return () => {
+			sourceFieldClient.cancel();
+			if (sourceFieldClientRef.current === sourceFieldClient) sourceFieldClientRef.current = null;
+			if (instance.sourceFieldsTransport === sourceFieldClient.getFields) instance.sourceFieldsTransport = undefined;
 			unregisterPrivateActionSender();
 			bridge.destroy();
 			if (privateBridgeRef.current === bridge) {
@@ -744,7 +761,9 @@ export function DetachedAppProvider({
 		applyTheme,
 		bridgeId,
 		coordinatorId,
+		detachedDocument,
 		getAssistantSocketId,
+		instance,
 		setInfo,
 	]);
 

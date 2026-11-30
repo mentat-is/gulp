@@ -14,6 +14,15 @@ const sourceFieldCacheDB = new GulpIndexedDB(
 	SOURCE_FIELD_CACHE_STORE,
 );
 
+/** Narrow notification used after an ingestion changes a source's indexed fields. */
+export const SOURCE_FIELDS_INVALIDATED_EVENT = "gulp-source-fields-invalidated";
+
+export interface SourceFieldInvalidation {
+	server: string;
+	operationId: Source.Type["operation_id"];
+	sourceId: Source.Id;
+}
+
 /** Timestamp value used to compare a source with a stored field cache entry. */
 export type SourceFieldCacheUpdatedAt = number | string | null;
 
@@ -31,8 +40,8 @@ export interface SourceFieldCacheEntry {
 
 /** Storage API used by SourceFieldCache and replaced by in-memory tests. */
 export interface SourceFieldCacheStorage {
-	/** Reads one cache entry by key. */
-	GetConfiguration(configurationKey: string, storeName?: string): Promise<unknown>;
+	/** Reads ordered cache entries in one transaction. */
+	GetConfigurations(configurationKeys: string[], storeName?: string): Promise<unknown[]>;
 	/** Stores one cache entry by key. */
 	UpdateConfiguration(
 		configuration: SourceFieldCacheEntry,
@@ -52,15 +61,17 @@ export interface SourceFieldLookupCache {
 }
 
 /** Backend fetcher used when cached source fields are unavailable. */
-export type SourceFieldFetcher = (source: Source.Type) => Promise<Filter.Options>;
+export type SourceFieldFetcher = (source: Source.Type, signal?: AbortSignal) => Promise<Filter.Options>;
 
 /**
- * Checks whether a value is a plain field map object.
+ * Checks whether a value is a nonempty map of fields to type strings.
  * @param value Value read from IndexedDB.
  * @returns True when the value can be used as Filter.Options.
  */
 function isFieldOptions(value: unknown): value is Filter.Options {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+	return typeof value === "object" && value !== null && !Array.isArray(value)
+		&& Object.keys(value).length > 0
+		&& Object.values(value).every((type) => typeof type === "string");
 }
 
 /**
@@ -162,30 +173,35 @@ export class SourceFieldCache {
 	 * @returns Cached fields, or null when missing, stale, expired, or unavailable.
 	 */
 	async get(server: string, source: Source.Type): Promise<Filter.Options | null> {
-		const key = getSourceFieldCacheKey(server, source);
+		return (await this.getMany(server, [source]))[0];
+	}
 
+	/**
+	 * Reads and validates source entries in one IndexedDB transaction.
+	 * @param server Backend identity used by the persisted cache keys.
+	 * @param sources Ordered sources whose freshness metadata must match.
+	 * @returns Ordered field maps, with null for missing or invalid entries.
+	 */
+	async getMany(server: string, sources: Source.Type[]): Promise<Array<Filter.Options | null>> {
 		try {
-			const entry = await this.storage.GetConfiguration(key);
-			if (!isSourceFieldCacheEntry(entry)) {
-				if (entry !== undefined) {
-					await this.delete(key);
+			const keys = sources.map((source) => getSourceFieldCacheKey(server, source));
+			const entries = await this.storage.GetConfigurations(keys);
+			return sources.map((source, index) => {
+				const entry = entries[index];
+				if (!isSourceFieldCacheEntry(entry) || this.isExpired(entry)) {
+					if (entry !== undefined) void this.delete(keys[index]);
+					return null;
 				}
-				return null;
-			}
-
-			if (this.isExpired(entry)) {
-				await this.delete(key);
-				return null;
-			}
-
-			if (!this.matchesSource(entry, source)) {
-				return null;
-			}
-
-			return entry.fields;
+				return this.matchesSource(entry, source) ? entry.fields : null;
+			});
 		} catch {
-			return null;
+			return sources.map(() => null);
 		}
+	}
+
+	/** Removes one source entry after a content-changing operation. */
+	async invalidate(server: string, source: Source.Type): Promise<void> {
+		await this.delete(getSourceFieldCacheKey(server, source));
 	}
 
 	/**
@@ -200,6 +216,7 @@ export class SourceFieldCache {
 		source: Source.Type,
 		fields: Filter.Options,
 	): Promise<void> {
+		if (!isFieldOptions(fields)) return;
 		const key = getSourceFieldCacheKey(server, source);
 		const entry: SourceFieldCacheEntry = {
 			fields,
@@ -259,68 +276,208 @@ export class SourceFieldCache {
 /** Shared production cache instance for source field metadata. */
 export const sourceFieldCache = new SourceFieldCache();
 
-/**
- * Resolves source field metadata with IndexedDB lookup and in-flight request deduplication.
- */
-export class SourceFieldResolver {
-	private readonly cache: SourceFieldLookupCache;
-	private readonly inFlightRequests = new Map<string, Promise<Filter.Options>>();
+/** Identifies a source revision without including presentation-only settings. */
+export function getSourceFieldRequestKey(server: string, source: Source.Type): string {
+	return JSON.stringify([
+		getSourceFieldCacheKey(server, source),
+		getSourceUpdatedAt(source.time_updated) ?? getSourceFieldFingerprint(source),
+	]);
+}
 
-	/**
-	 * Creates a source field resolver.
-	 * @param cache Persistent cache used before and after backend requests.
-	 */
-	constructor(cache: SourceFieldLookupCache = sourceFieldCache) {
-		this.cache = cache;
+interface SourceFieldFlight {
+	promise: Promise<Filter.Options>;
+	controller: AbortController;
+	consumers: number;
+}
+
+/** Bounded retry policy for mappings prepared asynchronously by the backend. */
+export interface SourceFieldResolverOptions {
+	concurrency?: number;
+	maxAttempts?: number;
+	budgetMs?: number;
+}
+
+/** IndexedDB-backed source fields with shared, cancellable, bounded HTTP work. */
+export class SourceFieldResolver {
+	private readonly inFlightRequests = new Map<string, SourceFieldFlight>();
+	private readonly queue: Array<() => void> = [];
+	private activeCount = 0;
+	private readonly concurrency: number;
+	private readonly maxAttempts: number;
+	private readonly budgetMs: number;
+
+	/** Creates a resolver; only requests in flight are retained in memory. */
+	constructor(
+		private readonly cache: SourceFieldLookupCache = sourceFieldCache,
+		options: SourceFieldResolverOptions = {},
+	) {
+		this.concurrency = options.concurrency ?? 4;
+		this.maxAttempts = options.maxAttempts ?? 5;
+		this.budgetMs = options.budgetMs ?? 30_000;
 	}
 
 	/**
-	 * Loads source fields from cache or a deduplicated backend fetcher.
-	 * @param server Backend base URL used by the current UI session.
-	 * @param source Source whose fields should be loaded.
-	 * @param fetchFields Backend fetcher used on cache miss.
-	 * @returns Field metadata keyed by field name.
+	 * Loads one revision, sharing work until its last consumer cancels.
+	 * @param server Backend identity used by cache and flight keys.
+	 * @param source Source revision to resolve.
+	 * @param fetchFields Fetcher called only after an IndexedDB miss at dispatch.
+	 * @param signal Optional cancellation of this caller's subscription.
+	 * @returns Ready fields, or an empty map after the pending retry budget.
 	 */
-	async getFields(
+	getFields(
 		server: string,
 		source: Source.Type,
 		fetchFields: SourceFieldFetcher,
+		signal?: AbortSignal,
 	): Promise<Filter.Options> {
-		const key = getSourceFieldCacheKey(server, source);
-		const existingRequest = this.inFlightRequests.get(key);
-		if (existingRequest) {
-			return existingRequest;
+		if (signal?.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+		const snapshot = { ...source };
+		const key = getSourceFieldRequestKey(server, snapshot);
+		let flight = this.inFlightRequests.get(key);
+		if (!flight || flight.controller.signal.aborted) {
+			const controller = new AbortController();
+			const next: SourceFieldFlight = {
+				controller, consumers: 0,
+				promise: this.resolveFields(server, snapshot, fetchFields, controller.signal),
+			};
+			flight = next;
+			this.inFlightRequests.set(key, next);
+			// Install both handlers so abandoned flights never reject unobserved.
+			const release = (): void => {
+				if (this.inFlightRequests.get(key) === next) this.inFlightRequests.delete(key);
+			};
+			next.promise.then(release, release);
 		}
-
-		const request = this.resolveFields(server, source, fetchFields);
-		this.inFlightRequests.set(key, request);
-		return request.finally(() => {
-			this.inFlightRequests.delete(key);
+		const current = flight;
+		current.consumers += 1;
+		return new Promise((resolve, reject) => {
+			let settled = false;
+			/** Releases this caller without aborting another caller's request. */
+			const finish = (): boolean => {
+				if (settled) return false;
+				settled = true;
+				signal?.removeEventListener("abort", abort);
+				current.consumers -= 1;
+				if (current.consumers === 0) current.controller.abort();
+				return true;
+			};
+			/** Cancels this consumer immediately. */
+			const abort = (): void => {
+				if (finish()) reject(new DOMException("Aborted", "AbortError"));
+			};
+			signal?.addEventListener("abort", abort, { once: true });
+			current.promise.then(
+				(fields) => { if (finish()) resolve(fields); },
+				(error: unknown) => { if (finish()) reject(error); },
+			);
 		});
 	}
 
-	/**
-	 * Resolves one source field map from the persistent cache or backend.
-	 * @param server Backend base URL used by the current UI session.
-	 * @param source Source whose fields should be loaded.
-	 * @param fetchFields Backend fetcher used on cache miss.
-	 * @returns Field metadata keyed by field name.
-	 */
+	/** Cancels outdated work for all revisions of one source. */
+	cancelSource(server: string, source: Source.Type): void {
+		const cacheKey = getSourceFieldCacheKey(server, source);
+		this.inFlightRequests.forEach((flight, key) => {
+			if ((JSON.parse(key) as string[])[0] === cacheKey) flight.controller.abort();
+		});
+	}
+
+	/** Stops requests when the authenticated application context is replaced. */
+	cancel(): void {
+		this.inFlightRequests.forEach((flight) => flight.controller.abort());
+		this.inFlightRequests.clear();
+	}
+
+	/** Schedules one attempt; waiting for a pending mapping does not occupy a slot. */
+	private schedule<T>(task: () => Promise<T>, signal: AbortSignal): Promise<T> {
+		return new Promise((resolve, reject) => {
+			/** Dispatches queued work or rejects a cancelled queue entry. */
+			const run = (): void => {
+				if (signal.aborted) {
+					reject(new DOMException("Aborted", "AbortError"));
+					return;
+				}
+				this.activeCount += 1;
+				task().then(resolve, reject).finally(() => {
+					this.activeCount -= 1;
+					this.drain();
+				});
+			};
+			this.queue.push(run);
+			this.drain();
+		});
+	}
+
+	/** Dispatches work while HTTP capacity remains. */
+	private drain(): void {
+		while (this.activeCount < this.concurrency && this.queue.length > 0) {
+			this.queue.shift()?.();
+		}
+	}
+
+	/** Waits between pending responses, allowing cancellation during backoff. */
+	private pause(delay: number, signal: AbortSignal): Promise<void> {
+		return new Promise((resolve, reject) => {
+			/** Clears the timer and reports cancellation. */
+			const abort = (): void => {
+				clearTimeout(timer);
+				reject(new DOMException("Aborted", "AbortError"));
+			};
+			const timer = setTimeout(() => {
+				signal.removeEventListener("abort", abort);
+				resolve();
+			}, delay);
+			signal.addEventListener("abort", abort, { once: true });
+			if (signal.aborted) abort();
+		});
+	}
+
+	/** Rechecks IndexedDB at dispatch and retries only successful empty responses. */
 	private async resolveFields(
 		server: string,
 		source: Source.Type,
 		fetchFields: SourceFieldFetcher,
+		signal: AbortSignal,
 	): Promise<Filter.Options> {
-		const cachedFields = await this.cache.get(server, source);
-		if (cachedFields) {
-			return cachedFields;
+		const cached = await this.cache.get(server, source);
+		if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+		if (cached) return cached;
+		let startedAt: number | undefined;
+		for (let attempt = 0;attempt < this.maxAttempts;attempt += 1) {
+			const fields = await this.schedule(async () => {
+				const existing = await this.cache.get(server, source);
+				if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+				if (existing) return existing;
+				startedAt ??= Date.now();
+				const remaining = this.budgetMs - (Date.now() - startedAt);
+				if (remaining <= 0) return {};
+				const controller = new AbortController();
+				/** Forwards resolver cancellation to this HTTP attempt. */
+				const abort = (): void => controller.abort();
+				signal.addEventListener("abort", abort, { once: true });
+				const timeout = setTimeout(abort, remaining);
+				try {
+					const result = await fetchFields(source, controller.signal);
+					if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+					if (controller.signal.aborted) return {};
+					if (Object.keys(result).length > 0) await this.cache.set(server, source, result);
+					return result;
+				} catch (error) {
+					if (controller.signal.aborted && !signal.aborted) return {};
+					throw error;
+				} finally {
+					clearTimeout(timeout);
+					signal.removeEventListener("abort", abort);
+				}
+			}, signal);
+			if (Object.keys(fields).length > 0) return fields;
+			const delay = 1000 * 2 ** attempt;
+			if (attempt + 1 === this.maxAttempts ||
+				Date.now() - (startedAt ?? Date.now()) + delay >= this.budgetMs) return {};
+			await this.pause(delay, signal);
 		}
-
-		const fields = (await fetchFields(source)) ?? {};
-		await this.cache.set(server, source, fields);
-		return fields;
+		return {};
 	}
 }
 
-/** Shared production resolver for source field metadata. */
+/** Shared production resolver; completed maps live exclusively in IndexedDB. */
 export const sourceFieldResolver = new SourceFieldResolver();

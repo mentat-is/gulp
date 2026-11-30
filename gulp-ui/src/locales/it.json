@@ -853,6 +853,10 @@
     "home.pluginConfigurations.updateFailed": "Impossibile aggiornare la configurazione plugin",
     "home.pluginConfigurations.readOnlyValue": "Questo valore non può essere modificato in sicurezza",
     "home.pluginConfigurations.default": "Predefinita",
-    "hint.scrollCanvas": "to scroll the canvas up or down"
+    "hint.scrollCanvas": "to scroll the canvas up or down",
+    "sourceFields.progress": "Campi disponibili: {ready}/{total} fonti",
+    "sourceFields.pending": "Mappings ancora in preparazione: {count} fonti",
+    "sourceFields.errors": "Campi non disponibili: {count} fonti",
+    "sourceFields.retry": "Riprova le fonti non disponibili"
   }
 }

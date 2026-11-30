@@ -19,10 +19,12 @@ export class GulpIndexedDB {
         this.DB_VERSION = version;
     }
 
+    /** Opens required stores and rejects blocked upgrades or storage errors. */
     private OpenDB(): Promise<IDBDatabase> {
         return new Promise((resolve, reject) => {
             // First attempt to open with whatever version is current on disk
             const request = window.indexedDB.open(this.DB_NAME);
+            let blocked = false;
 
             request.onupgradeneeded = (ev) => {
                 const db = (ev.target as IDBOpenDBRequest).result;
@@ -35,6 +37,7 @@ export class GulpIndexedDB {
 
             request.onsuccess = (ev) => {
                 const db = (ev.target as IDBOpenDBRequest).result;
+                if (blocked) { db.close(); return; }
 
                 // LINEAR UPGRADE: Check if we are missing any stores we care about.
                 // If so, we perform a single-step upgrade by re-opening with version + 1.
@@ -56,8 +59,12 @@ export class GulpIndexedDB {
                     };
 
                     upgradeRequest.onsuccess = (uev) => {
-                        resolve((uev.target as IDBOpenDBRequest).result);
+                        const upgraded = (uev.target as IDBOpenDBRequest).result;
+                        if (blocked) upgraded.close();
+                        else resolve(upgraded);
                     };
+
+                    upgradeRequest.onblocked = () => { blocked = true; reject(new Error("IndexedDB upgrade blocked")); };
 
                     upgradeRequest.onerror = (uev) => {
                         console.warn("Error upgrading DB", uev);
@@ -68,6 +75,8 @@ export class GulpIndexedDB {
                     resolve(db);
                 }
             };
+
+            request.onblocked = () => { blocked = true; reject(new Error("IndexedDB open blocked")); };
 
             request.onerror = (ev) => {
                 console.warn("Error opening DB", ev);
@@ -108,23 +117,26 @@ export class GulpIndexedDB {
         return tx;
     }
 
-    public GetConfiguration(configurationKey: string, storeName?: string): Promise<any> {
-        const targetStore = storeName || this.DB_STORE_NAMES[0];
-        return new Promise(async (resolve) => {
-            const tx = await this.MakeTransaction(targetStore, this.READMODE);
+    /** Reads one value, propagating storage errors to the caller. */
+    public async GetConfiguration(configurationKey: string, storeName?: string): Promise<any> {
+        return (await this.GetConfigurations([configurationKey], storeName))[0];
+    }
 
-            const store = tx.objectStore(targetStore);
-            const request = store.get(configurationKey);
-            request.onsuccess = () => {
-                resolve(request.result);
-            };
-            request.onerror = (err) => {
-                console.warn(
-                    "error in request to get configuration",
-                    configurationKey,
-                    { err }
-                );
-            };
+    /** Reads ordered values in one transaction, including missing entries. */
+    public async GetConfigurations(configurationKeys: string[], storeName?: string): Promise<unknown[]> {
+        if (configurationKeys.length === 0) return [];
+        const tx = await this.MakeTransaction(storeName || this.DB_STORE_NAMES[0], this.READMODE);
+        return new Promise((resolve, reject) => {
+            const values: unknown[] = new Array(configurationKeys.length);
+            tx.oncomplete = () => resolve(values);
+            tx.onerror = () => reject(tx.error ?? new Error("IndexedDB read failed"));
+            tx.onabort = () => reject(tx.error ?? new Error("IndexedDB read aborted"));
+            const store = tx.objectStore(storeName || this.DB_STORE_NAMES[0]);
+            configurationKeys.forEach((key, index) => {
+                const request = store.get(key);
+                request.onsuccess = () => { values[index] = request.result; };
+                request.onerror = () => reject(request.error);
+            });
         });
     }
 
@@ -143,41 +155,27 @@ export class GulpIndexedDB {
         });
     }
 
-    public DeleteConfiguration(configurationKey: string, storeName?: string): Promise<Event> {
-        const targetStore = storeName || this.DB_STORE_NAMES[0];
-        return new Promise(async (resolve) => {
-            const tx = await this.MakeTransaction(targetStore, this.WRITEMODE);
-            tx.oncomplete = (ev) => {
-                resolve(ev);
-            };
-            const store = tx.objectStore(targetStore);
-            const request = store.delete(configurationKey);
-            request.onerror = (err) => {
-                console.warn(
-                    "error in request to delete configuration",
-                    configurationKey,
-                    err
-                );
-            };
+    /** Deletes one value and rejects failed or aborted transactions. */
+    public async DeleteConfiguration(configurationKey: string, storeName?: string): Promise<Event> {
+        const tx = await this.MakeTransaction(storeName || this.DB_STORE_NAMES[0], this.WRITEMODE);
+        return new Promise((resolve, reject) => {
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error ?? new Error("IndexedDB delete failed"));
+            tx.onabort = () => reject(tx.error ?? new Error("IndexedDB delete aborted"));
+            const request = tx.objectStore(storeName || this.DB_STORE_NAMES[0]).delete(configurationKey);
+            request.onerror = () => reject(request.error);
         });
     }
 
-    public UpdateConfiguration(configuration: any, configurationKey: string, storeName?: string): Promise<Event> {
-        const targetStore = storeName || this.DB_STORE_NAMES[0];
-        return new Promise(async (resolve) => {
-            const tx = await this.MakeTransaction(targetStore, this.WRITEMODE);
-            tx.oncomplete = (ev) => {
-                resolve(ev);
-            };
-            const store = tx.objectStore(targetStore);
-            const request = store.put(configuration, configurationKey);
-            request.onerror = (err) => {
-                console.warn(
-                    "error in request to update configuration",
-                    configurationKey,
-                    err
-                );
-            };
+    /** Stores one value and rejects failed or aborted transactions. */
+    public async UpdateConfiguration(configuration: unknown, configurationKey: string, storeName?: string): Promise<Event> {
+        const tx = await this.MakeTransaction(storeName || this.DB_STORE_NAMES[0], this.WRITEMODE);
+        return new Promise((resolve, reject) => {
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error ?? new Error("IndexedDB write failed"));
+            tx.onabort = () => reject(tx.error ?? new Error("IndexedDB write aborted"));
+            const request = tx.objectStore(storeName || this.DB_STORE_NAMES[0]).put(configuration, configurationKey);
+            request.onerror = () => reject(request.error);
         });
     }
 

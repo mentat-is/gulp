@@ -60,13 +60,16 @@ function createApp(source: Source.Type): App.Type {
 
 let mockApp = createApp(createSource());
 let mockEventKeysCalls = 0;
+let mockQueryFieldKeys: string[] = [];
+let mockSourceSelectorProps: Source.Select.Multi.Props | null = null;
 let mockAggregationCalls = 0;
 let mockSpawnedBanner: ReactElement | null = null;
 const mockSpawnedBanners: ReactElement[] = [];
 const mockInfo = {
-	event_keys: async (): Promise<Record<string, string>> => {
+	source_fields_cached: async (sources: Source.Type[]) => sources.map(() => null),
+	source_fields: async (): Promise<Record<string, string>> => {
 		mockEventKeysCalls += 1;
-		return {};
+		return { "event.code": "keyword" };
 	},
 	shared_object_list: async (): Promise<unknown[]> => [
 		{
@@ -144,7 +147,12 @@ jest.mock("@/entities/Source", () => ({
 		Entity: {
 			pins: (sources: Source.Type[]): Source.Type[] => sources,
 		},
-		Select: { Multi: (): null => null },
+		Select: {
+			Multi: (props: Source.Select.Multi.Props): null => {
+				mockSourceSelectorProps = props;
+				return null;
+			}
+		},
 	},
 }));
 
@@ -159,6 +167,7 @@ jest.mock("@/entities/Filter", () => ({
 
 jest.mock("@/entities/addon/Internal", () => ({
 	Internal: {
+		Settings: { server: "http://localhost:8080" },
 		Transformator: {
 			toNanos: (value: number | string): bigint =>
 				BigInt(Math.round(Number(value) * 1_000_000)),
@@ -188,7 +197,7 @@ jest.mock("@/components/QueryBuilder", () => ({
 		Query: {
 			String: (): null => null,
 			Add: () => <div data-dashboard-filter-add />,
-			Filters: (): null => null,
+			Filters: ({ keys }: { keys: string[]; }): null => { mockQueryFieldKeys = keys; return null; },
 		},
 	},
 }));
@@ -212,7 +221,7 @@ jest.mock("@/ui/Button", () => ({
 }));
 jest.mock("@/ui/Input", () => ({ Input: (): null => null }));
 jest.mock("@/ui/Icon", () => ({ Icon: (): null => null }));
-jest.mock("@/ui/Stack", () => ({ Stack: (): null => null }));
+jest.mock("@/ui/Stack", () => ({ Stack: ({ children }: { children?: ReactNode; }) => <div>{children}</div> }));
 jest.mock("@/ui/Popover", () => ({
 	Popover: {
 		Root: (): null => null,
@@ -322,15 +331,9 @@ describe("DashboardViewWindow query stability", () => {
 		);
 		act(() => filterButton?.click());
 
-		expect(
-			(
-			mockSpawnedBanners.find(
-				(banner) => Array.isArray((banner.props as { fieldKeys?: unknown }).fieldKeys),
-			) as ReactElement<{
-					fieldKeys: string[];
-				}>
-			)?.props.fieldKeys,
-		).toEqual(["event.code"]);
+		act(() => root.render(mockSpawnedBanner));
+		await flushRequests();
+		expect(mockQueryFieldKeys).toEqual(["event.code"]);
 	});
 
 	it("provides tooltip context to the dashboard filter editor", async () => {
@@ -346,9 +349,7 @@ describe("DashboardViewWindow query stability", () => {
 
 		act(() => {
 			root.render(
-				mockSpawnedBanners.find(
-					(banner) => Array.isArray((banner.props as { fieldKeys?: unknown }).fieldKeys),
-				) ?? null,
+				mockSpawnedBanner,
 			);
 		});
 		await flushRequests();
@@ -359,4 +360,36 @@ describe("DashboardViewWindow query stability", () => {
 			),
 		).not.toBeNull();
 	});
+	it("keeps deselect-all empty and resumes only after explicit reselection", async () => {
+		act(() => root.render(<DashboardViewWindow />));
+		await flushRequests();
+		expect(mockSourceSelectorProps?.selected).toEqual([SOURCE_ID]);
+		const initialCalls = mockAggregationCalls;
+		act(() => mockSourceSelectorProps!.setSelected([]));
+		await flushRequests();
+		expect(mockSourceSelectorProps?.selected).toEqual([]);
+		expect(mockAggregationCalls).toBe(initialCalls);
+		expect(container.textContent?.includes("dashboard.noFields")).toBe(true);
+		mockApp = createApp(createSource());
+		act(() => root.render(<DashboardViewWindow />));
+		await flushRequests();
+		expect(mockSourceSelectorProps?.selected).toEqual([]);
+		act(() => mockSourceSelectorProps!.setSelected([SOURCE_ID]));
+		await flushRequests();
+		expect(mockSourceSelectorProps?.selected).toEqual([SOURCE_ID]);
+		expect(mockAggregationCalls).toBe(initialCalls + 1);
+	});
+
+	it("does not automatically select sources subsequently added in the main window", async () => {
+		act(() => root.render(<DashboardViewWindow />));
+		await flushRequests();
+        const initialCalls = mockAggregationCalls;
+		mockApp = createApp(createSource());
+		mockApp.target.files.push(createSource({ id: "new-source" as Source.Id }));
+		act(() => root.render(<DashboardViewWindow />));
+		await flushRequests();
+		expect(mockSourceSelectorProps?.selected).toEqual([SOURCE_ID]);
+        expect(mockAggregationCalls).toBe(initialCalls);
+	});
+
 });
