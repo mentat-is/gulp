@@ -1240,6 +1240,7 @@ async def _ingest_raw_internal(
 
         # run plugin
         mod: GulpPluginBase = None
+        ingestion_error: Exception | None = None
         try:
             mod = await GulpPluginBase.load(plugin)
             await mod.ingest_raw(
@@ -1256,10 +1257,11 @@ async def _ingest_raw_internal(
                 last=last,
             )
         except Exception as ex:
+            ingestion_error = ex
             MutyLogger.get_instance().exception(ex)
         finally:
             if mod:
-                await mod.update_final_stats_and_unload(flt=flt)
+                await mod.update_final_stats_and_unload(flt=flt, ex=ingestion_error)
 
 
 @router.post(

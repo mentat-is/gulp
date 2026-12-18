@@ -310,6 +310,57 @@ function InputISOSelection({
 }
 
 /**
+ * Places the page input inside the localized page count. Commit only complete
+ * page numbers so typing a long offset does not start intermediate requests.
+ */
+function TablePageInput({
+	page,
+	total,
+	onPageChange,
+}: {
+	page: number;
+	total: number;
+	onPageChange: (page: number) => void;
+}) {
+	const { t } = Locale.use();
+	const [before, after] = t("tableView.pageOf", { total }).split("{page}");
+
+	return (
+		<div className={cn(s.label, s.pageIndicator)}>
+			{before}
+			<div className={s.pageNumber}>
+				<Input
+					key={page}
+					type="number"
+					inputMode="numeric"
+					aria-label={t("tableView.pageOf", { page, total })}
+					min={1}
+					max={total}
+					defaultValue={page}
+					disabled={total === 1}
+					onBlur={({ currentTarget }) => {
+						const next = currentTarget.valueAsNumber;
+						if (Number.isInteger(next) && next >= 1 && next <= total) {
+							onPageChange(next);
+						} else {
+							currentTarget.value = String(page);
+						}
+					}}
+					onKeyDown={(event) => {
+						if (event.key !== "Enter" && event.key !== "Escape") return;
+						event.preventDefault();
+						event.stopPropagation();
+						if (event.key === "Escape") event.currentTarget.value = String(page);
+						event.currentTarget.blur();
+					}}
+				/>
+			</div>
+			{after}
+		</div>
+	);
+}
+
+/**
  * TableViewWindow Component
  * Opens a paginated table view of raw events for one or more sources.
  */
@@ -407,6 +458,8 @@ export function TableViewWindow({
 		string,
 		string
 	> | null>(null);
+	// A metadata refresh updates columns without invalidating the current page.
+	const hasFieldMetadata = localFieldTypeMap !== null;
 	const fieldMetadataSignature = serializeSourceFieldMetadata(selectedSources);
 	const fieldMetadataSources = useSemanticValue(
 		selectedSources,
@@ -661,7 +714,7 @@ export function TableViewWindow({
 		flaggedDocIds,
 		pageSize,
 		currentPage,
-		sortField,
+		sortField: sortField === "timestamp" ? "@timestamp" : sortField,
 		sortDirection,
 	};
 	const tableQuerySignature = serializeSemanticValue({
@@ -762,7 +815,7 @@ export function TableViewWindow({
 		if (
 			tableQuery.sourceIds.length === 0 ||
 			!tableQuery.operationId ||
-			localFieldTypeMap === null
+			!hasFieldMetadata
 		) {
 			return;
 		}
@@ -852,11 +905,7 @@ export function TableViewWindow({
 
 			const limit = tableQuery.pageSize;
 			const offset = tableQuery.pageSize * (tableQuery.currentPage - 1);
-			const sortOpt = {
-				[tableQuery.sortField === "timestamp"
-					? "@timestamp"
-					: tableQuery.sortField]: tableQuery.sortDirection,
-			};
+			const sortOpt = { [tableQuery.sortField]: tableQuery.sortDirection };
 			const knownCursor = paginationSession.cursors.get(
 				tableQuery.currentPage,
 			);
@@ -938,7 +987,7 @@ export function TableViewWindow({
 	}, [
 		Info,
 		closePaginationSession,
-		localFieldTypeMap,
+		hasFieldMetadata,
 		paginationQuerySignature,
 		tableQuery,
 	]);
@@ -1477,7 +1526,10 @@ export function TableViewWindow({
 						ai="center"
 					>
 						<Select.Root
-							onValueChange={(val) => setPageSize(Number(val))}
+							onValueChange={(val) => {
+								setPageSize(Number(val));
+								setCurrentPage(1);
+							}}
 							value={pageSize.toString()}
 						>
 							<Select.Trigger className={s.pageSelect}>
@@ -1492,9 +1544,11 @@ export function TableViewWindow({
 						<span className={s.label}>{t("tableView.perPage")}</span>
 					</Stack>
 
-					<span className={s.label}>
-						{t("tableView.pageOf", { page: currentPage, total: totalPages })}
-					</span>
+					<TablePageInput
+						page={currentPage}
+						total={totalPages}
+						onPageChange={setCurrentPage}
+					/>
 
 					<Stack gap={4}>
 						<Button

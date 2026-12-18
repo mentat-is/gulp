@@ -77,6 +77,7 @@ function createApp(source: Source.Type): App.Type {
 
 let mockApp = createApp(createSource());
 let mockEventKeysCalls = 0;
+let mockFields: Record<string, string>;
 let mockQueryPaginateCalls = 0;
 let mockQueryPaginateRequests: Array<{
 	query: Query.Type;
@@ -91,19 +92,13 @@ let mockQueryPaginateCloseRequests: Array<{
 	operationId: Operation.Id;
 }> = [];
 let mockSyncChange: ((checked: boolean) => void) | null = null;
-let mockTableFilterOptions: Record<string, string> | undefined;
-let mockTablePagination:
-	| {
-			onPageChange: (page: number) => void;
-			onPageSizeChange: (pageSize: number) => void;
-	  }
-	| undefined;
+let mockTableFilterKeys: string[] | undefined;
 let mockToastErrorCalls: unknown[][] = [];
 let mockRenderedTableValues: Doc.Type[] | undefined;
 const mockInfo = {
 	event_keys: async (): Promise<Record<string, string>> => {
 		mockEventKeysCalls += 1;
-		return { timestamp: "date" };
+		return { ...mockFields };
 	},
 	query_paginate: async (
 		query: Query.Type,
@@ -139,11 +134,15 @@ jest.mock("@/context/Application.context", () => ({
 
 jest.mock("@/locales", () => ({
 	Locale: {
-		use: (): { t: (key: string) => string } => ({
-			t: (key: string): string => key,
+		use: () => ({
+			t: (key: string, vars?: Record<string, string | number>): string =>
+				key === "tableView.pageOf"
+					? `Page ${vars?.page ?? "{page}"} of ${vars?.total}`
+					: key,
 		}),
 	},
 }));
+jest.mock("@/locales/core", () => ({ translate: (key: string): string => key }));
 
 jest.mock("@/entities/Source", () => ({
 	Source: {
@@ -200,7 +199,10 @@ jest.mock("@/components/QueryBuilder", () => ({
 		Query: {
 			String: (): null => null,
 			Add: (): null => null,
-			Filters: (): null => null,
+			Filters: ({ keys }: { keys: string[] }): null => {
+				mockTableFilterKeys = keys;
+				return null;
+			},
 		},
 	},
 }));
@@ -212,11 +214,7 @@ jest.mock("@/components/Table", () => ({
 	},
 }));
 
-
-jest.mock("@/ui/Input", () => ({ Input: (): null => null }));
-jest.mock("@/ui/Stack", () => ({ Stack: (): null => null }));
 jest.mock("@/ui/Checkbox", () => ({ Checkbox: (): null => null }));
-jest.mock("@/ui/Button", () => ({ Button: (): null => null }));
 jest.mock("@/ui/Label", () => ({ Label: (): null => null }));
 jest.mock("@/ui/Toggle", () => ({
 	Toggle: ({
@@ -239,11 +237,19 @@ jest.mock("@/ui/Popover", () => ({
 }));
 jest.mock("@/ui/Select", () => ({
 	Select: {
-		Root: (): null => null,
+		Root: ({ value, onValueChange, children }: {
+			value: string;
+			onValueChange: (value: string) => void;
+			children: React.ReactNode;
+		}) => (
+			<select value={value} onChange={(event) => onValueChange(event.target.value)}>
+				{children}
+			</select>
+		),
 		Trigger: (): null => null,
 		Value: (): null => null,
-		Content: (): null => null,
-		Item: (): null => null,
+		Content: ({ children }: { children: React.ReactNode }) => children,
+		Item: ({ value }: { value: string }) => <option value={value}>{value}</option>,
 	},
 }));
 jest.mock("@/ui/Tooltip", () => ({
@@ -287,8 +293,37 @@ describe("TableViewWindow query stability", () => {
 	let container: HTMLDivElement;
 	let root: Root;
 
+	/** Use the rendered control so a missing page input fails immediately. */
+	function pageInput(): HTMLInputElement {
+		const input = container.querySelector<HTMLInputElement>('input[type="number"]');
+		if (!input) throw new Error("Missing page input");
+		return input;
+	}
+
+	/** Enter a page number and confirm or discard it through the keyboard. */
+	function enterPage(value: string, key = "Enter"): void {
+		const input = pageInput();
+		act(() => {
+			input.focus();
+			input.value = value;
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+			input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+		});
+	}
+
+	/** Follow the next-page arrow, including its enabled state. */
+	function nextPage(): void {
+		const button = container.querySelector<HTMLButtonElement>(
+			'button[title="tableView.nextPage"]',
+		);
+		if (!button) throw new Error("Missing next-page button");
+		expect(button.disabled).toBe(false);
+		act(() => button.click());
+	}
+
 	beforeEach(() => {
 		mockApp = createApp(createSource());
+		mockFields = { timestamp: "date" };
 		mockEventKeysCalls = 0;
 		mockQueryPaginateCalls = 0;
 		mockQueryPaginateRequests = [];
@@ -298,8 +333,7 @@ describe("TableViewWindow query stability", () => {
 			total_hits: 0,
 		});
 		mockSyncChange = null;
-		mockTableFilterOptions = undefined;
-		mockTablePagination = undefined;
+		mockTableFilterKeys = undefined;
 		mockToastErrorCalls = [];
 		mockRenderedTableValues = undefined;
 		container = document.createElement("div");
@@ -397,7 +431,8 @@ describe("TableViewWindow query stability", () => {
 		expect(mockQueryPaginateCalls).toBe(3);
 	});
 
-	it("passes loaded field metadata to the generic query builder", async () => {
+	it("passes field names to filters and uses field types to exclude text from sorting", async () => {
+		mockFields = { timestamp: "date", message: "text", severity: "long" };
 		act(() => {
 			root.render(<TableViewWindow initialSourceId={SOURCE_ID} />);
 		});
@@ -406,9 +441,15 @@ describe("TableViewWindow query stability", () => {
 		const filterButton = [...container.querySelectorAll("button")].find(
 			(button) => button.textContent === "common.filters",
 		);
-		act(() => filterButton?.click());
+		if (!filterButton) throw new Error("Missing filter button");
+		act(() => filterButton.click());
 
-		expect(mockTableFilterOptions).toEqual({ timestamp: "date" });
+		expect(mockTableFilterKeys).toEqual(["message", "severity", "timestamp"]);
+		const sort = container.querySelector('option[value="timestamp"]')?.parentElement;
+		if (!(sort instanceof HTMLSelectElement)) throw new Error("Missing sort selector");
+		expect([...sort.options].map((option) => option.value)).toEqual([
+			"severity", "timestamp",
+		]);
 	});
 
 	it("opens a PIT session and reuses the cached cursor for the next page", async () => {
@@ -429,7 +470,7 @@ describe("TableViewWindow query stability", () => {
 		expect(mockQueryPaginateRequests[0].options.pitId).toBeUndefined();
 		expect(mockQueryPaginateRequests[0].options.searchAfter).toBeUndefined();
 
-		act(() => mockTablePagination?.onPageChange(2));
+		nextPage();
 		await flushRequests();
 
 		expect(mockQueryPaginateRequests[1].options).toMatchObject({
@@ -451,7 +492,8 @@ describe("TableViewWindow query stability", () => {
 		act(() => root.render(<TableViewWindow initialSourceId={SOURCE_ID} />));
 		await flushRequests();
 
-		act(() => mockTablePagination?.onPageChange(5_000));
+		expect(pageInput().getAttribute("aria-label")).toBe("Page 1 of 5000");
+		enterPage("5000");
 		await flushRequests();
 
 		expect(mockQueryPaginateRequests[1].options).toMatchObject({
@@ -460,6 +502,62 @@ describe("TableViewWindow query stability", () => {
 			paginationMode: "pit",
 		});
 		expect(mockQueryPaginateRequests[1].options.searchAfter).toBeUndefined();
+	});
+
+	it("discards invalid or canceled jumps and submits a valid page on blur", async () => {
+		mockQueryPaginateImplementation = async () => ({ docs: [], total_hits: 150 });
+		act(() => root.render(<TableViewWindow initialSourceId={SOURCE_ID} />));
+		await flushRequests();
+
+		for (const value of ["", "0", "1.5", "4"]) {
+			enterPage(value);
+			expect(pageInput().value).toBe("1");
+		}
+		enterPage("2", "Escape");
+		expect(pageInput().value).toBe("1");
+		const input = pageInput();
+		act(() => {
+			input.focus();
+			input.value = "3";
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await flushRequests();
+		expect(mockQueryPaginateCalls).toBe(1);
+		act(() => input.blur());
+		await flushRequests();
+		expect(mockQueryPaginateCalls).toBe(2);
+		expect(mockQueryPaginateRequests[1].options.offset).toBe(100);
+	});
+
+	it("keeps the active page and cursor when refreshed metadata uses @timestamp", async () => {
+		mockQueryPaginateImplementation = async () => ({
+			docs: [],
+			total_hits: 150,
+			pit_id: "stable-pit",
+			search_after: [mockQueryPaginateCalls],
+		});
+		act(() => root.render(<TableViewWindow initialSourceId={SOURCE_ID} />));
+		await flushRequests();
+		nextPage();
+		await flushRequests();
+
+		mockFields = { "@timestamp": "date", severity: "long" };
+		mockApp = createApp(createSource({ time_updated: 11 }));
+		act(() => root.render(<TableViewWindow initialSourceId={SOURCE_ID} />));
+		await flushRequests();
+
+		expect(mockEventKeysCalls).toBe(2);
+		expect(container.querySelector('option[value="severity"]')).not.toBeNull();
+		expect(pageInput().value).toBe("2");
+		expect(mockQueryPaginateCalls).toBe(2);
+		expect(mockQueryPaginateCloseRequests).toHaveLength(0);
+		nextPage();
+		await flushRequests();
+		expect(mockQueryPaginateRequests[2].options).toMatchObject({
+			pitId: "stable-pit",
+			searchAfter: [2],
+			sort: { "@timestamp": "asc" },
+		});
 	});
 
 	it("closes and resets the PIT when page size changes", async () => {
@@ -476,23 +574,32 @@ describe("TableViewWindow query stability", () => {
 		act(() => root.render(<TableViewWindow initialSourceId={SOURCE_ID} />));
 		await flushRequests();
 
-		act(() => mockTablePagination?.onPageSizeChange(100));
+		nextPage();
+		await flushRequests();
+		expect(pageInput().value).toBe("2");
+		const size = container.querySelector('option[value="100"]')?.parentElement;
+		if (!(size instanceof HTMLSelectElement)) throw new Error("Missing page size selector");
+		act(() => {
+			size.value = "100";
+			size.dispatchEvent(new Event("change", { bubbles: true }));
+		});
 		await flushRequests();
 
+		expect(pageInput().value).toBe("1");
 		expect(
 			mockQueryPaginateCloseRequests.some(
 				(request) =>
-					request.pitId === "table-pit-1" &&
+					request.pitId === "table-pit-2" &&
 					request.operationId === OPERATION_ID,
 			),
 		).toBe(true);
-		expect(mockQueryPaginateRequests[1].options).toMatchObject({
+		expect(mockQueryPaginateRequests[2].options).toMatchObject({
 			limit: 100,
 			offset: 0,
 			paginationMode: "pit",
 		});
-		expect(mockQueryPaginateRequests[1].options.pitId).toBeUndefined();
-		expect(mockQueryPaginateRequests[1].options.searchAfter).toBeUndefined();
+		expect(mockQueryPaginateRequests[2].options.pitId).toBeUndefined();
+		expect(mockQueryPaginateRequests[2].options.searchAfter).toBeUndefined();
 	});
 
 	it("recovers once from an expired snapshot by returning to page 1", async () => {
@@ -514,7 +621,7 @@ describe("TableViewWindow query stability", () => {
 		act(() => root.render(<TableViewWindow initialSourceId={SOURCE_ID} />));
 		await flushRequests();
 
-		act(() => mockTablePagination?.onPageChange(2));
+		nextPage();
 		await flushRequests();
 		await flushRequests();
 
@@ -557,9 +664,9 @@ describe("TableViewWindow query stability", () => {
 		act(() => root.render(<TableViewWindow initialSourceId={SOURCE_ID} />));
 		await flushRequests();
 
-		act(() => mockTablePagination?.onPageChange(2));
+		nextPage();
 		await flushRequests();
-		act(() => mockTablePagination?.onPageChange(3));
+		enterPage("3");
 		await flushRequests();
 
 		expect(mockQueryPaginateRequests[1].options.signal?.aborted).toBe(true);

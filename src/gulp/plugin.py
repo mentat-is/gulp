@@ -535,6 +535,9 @@ class GulpPluginBase(ABC):
         # indicates the last chunk in a raw ingestion
         self._last_raw_chunk: bool = False
         self._raw_flush_count: int = 0
+        # A websocket worker can flush several packets between stats updates.
+        self._raw_pending_ingested: int = 0
+        self._raw_pending_skipped: int = 0
 
         # Chunk listener state is fixed for one source.
         self._event_listener_mask: int = 0
@@ -707,19 +710,23 @@ class GulpPluginBase(ABC):
         )
         self._chunks_ingested += 1
 
-        if (
-            self._chunks_ingested % 50 == 0 or self._last_raw_chunk
-        ) and self._raw_ingestion:
-            payload = GulpIngestRawProgress(last=self._last_raw_chunk)
-            await redis_broker.put(
-                t=WSDATA_INGEST_RAW_PROGRESS,
-                ws_id=self._ws_id,
-                operation_id=self._operation_id,
-                user_id=self._user_id,
-                req_id=self._req_id,
-                d=payload.model_dump(exclude_none=True),
-                private=False,
-            )
+        if self._raw_ingestion and not last and self._chunks_ingested % 50 == 0:
+            await self._send_raw_progress(GulpRequestStatus.ONGOING)
+
+    async def _send_raw_progress(self, status: GulpRequestStatus) -> None:
+        """Publish progress, reserving terminal states for final request stats."""
+        payload = GulpIngestRawProgress(
+            last=GulpRequestStats.is_terminal_status(status), status=status.value
+        )
+        await GulpRedisBroker.get_instance().put(
+            t=WSDATA_INGEST_RAW_PROGRESS,
+            ws_id=self._ws_id,
+            operation_id=self._operation_id,
+            user_id=self._user_id,
+            req_id=self._req_id,
+            d=payload.model_dump(exclude_none=True),
+            private=False,
+        )
 
     async def _flush_buffer_and_send_to_ws(
         self,
@@ -738,8 +745,9 @@ class GulpPluginBase(ABC):
             tuple[int, int, int]: the number of skipped, ingested, and failed documents
         """
         if self._raw_ingestion:
-            # disable refresh for raw ingestion, unless it is the last chunk
-            wait_for_refresh = self._last_raw_chunk
+            # The last input packet can contain many bulks. Only the final
+            # flush of that packet must wait for OpenSearch visibility.
+            wait_for_refresh = wait_for_refresh and self._last_raw_chunk
 
         if self._req_canceled:
             self._docs_buffer = []
@@ -763,7 +771,6 @@ class GulpPluginBase(ABC):
         ingested_docs: list[dict] = []
         # MutyLogger.get_instance().debug(orjson.dumps(self._docs_buffer, option=orjson.OPT_INDENT_2).decode())
         # MutyLogger.get_instance().debug('flushing ingestion buffer, len=%d',len(self.buffer))
-        redis_broker = GulpRedisBroker.get_instance()
         if (
             not self._preview_mode
             and self._event_listener_mask & events.CHUNK_PRE_INGEST
@@ -862,44 +869,7 @@ class GulpPluginBase(ABC):
             # no filter, send all ingested docs to ws
             ws_docs = [__select_ws_doc_fields(doc) for doc in ingested_docs]
 
-        if ws_docs:
-            MutyLogger.get_instance().debug("adding %d docs to ws", len(ws_docs))
-            # send documents to the websocket
-            chunk: GulpDocumentsChunkPacket = GulpDocumentsChunkPacket(
-                docs=ws_docs,
-                chunk_size=len(ws_docs),
-                # wait for refresh is set only on the last chunk
-                last=wait_for_refresh,
-                chunk_number=self._chunks_ingested,
-            )
-            # MutyLogger.get_instance().debug(
-            #     "sending chunk of %d documents to ws_id=%s", len(ws_docs), self._ws_id
-            # )
-            await redis_broker.put(
-                t=WSDATA_DOCUMENTS_CHUNK,
-                ws_id=self._ws_id,
-                operation_id=self._operation_id,
-                user_id=self._user_id,
-                req_id=self._req_id,
-                d=chunk.model_dump(exclude_none=True),
-            )
-            self._chunks_ingested += 1
-            if (
-                self._chunks_ingested % 50 == 0 or self._last_raw_chunk
-            ) and self._raw_ingestion:
-                # for raw ingestion, send a progress update every 50 chunks or on the last chunk
-                payload = GulpIngestRawProgress(
-                    last=self._last_raw_chunk,
-                )
-                await redis_broker.put(
-                    t=WSDATA_INGEST_RAW_PROGRESS,
-                    ws_id=self._ws_id,
-                    operation_id=self._operation_id,
-                    user_id=self._user_id,
-                    req_id=self._req_id,
-                    d=payload.model_dump(exclude_none=True),
-                    private=False,
-                )
+        await self._send_documents_chunk_to_ws(ws_docs, last=wait_for_refresh)
 
         # MutyLogger.get_instance().debug("returning %d ingested, %d skipped, %d failed",l, skipped, failed)
         ingested: int = len(ingested_docs)
@@ -2359,7 +2329,7 @@ class GulpPluginBase(ABC):
         )
         # flush buffer
         skipped, ingested, failed = await self._flush_buffer_and_send_to_ws(
-            flt, wait_for_refresh
+            flt, wait_for_refresh and not self._raw_ingestion
         )
 
         # check if request was canceled
@@ -2373,13 +2343,15 @@ class GulpPluginBase(ABC):
             self._sess,
             user_id=self._user_id,
             ws_id=self._ws_id,
-            records_ingested=ingested,
-            records_skipped=skipped,
+            records_ingested=ingested + self._raw_pending_ingested,
+            records_skipped=skipped + self._raw_pending_skipped,
             records_processed=self._records_processed_per_chunk,
             records_failed=self._records_failed_per_chunk,
         )
         self._records_processed_per_chunk = 0
         self._records_failed_per_chunk = 0
+        self._raw_pending_ingested = 0
+        self._raw_pending_skipped = 0
         if stats["status"] == GulpRequestStatus.CANCELED:
             self._req_canceled = True
             raise RequestCanceledError(f"request {self._req_id} canceled!")
@@ -2877,7 +2849,11 @@ class GulpPluginBase(ABC):
             await n.update(self._sess, plugin=self.name, mapping_parameters_id=mp.id)
 
     async def update_final_stats_and_flush(
-        self, flt: GulpIngestionFilter = None, ex: Exception = None
+        self,
+        flt: GulpIngestionFilter = None,
+        ex: Exception = None,
+        *,
+        unloading: bool = False,
     ) -> GulpRequestStatus:
         """
         to be called to finish ingestion on a source to finalize stats and flush the internal buffer
@@ -2888,6 +2864,7 @@ class GulpPluginBase(ABC):
         Args:
             flt (GulpIngestionFilter, optional): An optional filter to apply during ingestion. Defaults to None.
             ex (Exception, optional): An optional exception that may have caused the source to fail. Defaults to None.
+            unloading: Persist pending raw counts before releasing a single-use worker.
 
         Returns:
             GulpRequestStatus: The final status of the ingestion process.
@@ -2940,6 +2917,13 @@ class GulpPluginBase(ABC):
                     flt,
                     wait_for_refresh=True,
                 )
+                if (
+                    self._raw_ingestion
+                    and self._last_raw_chunk
+                    and not self._docs_buffer
+                ):
+                    # A full final bulk already went out with last=False.
+                    await self._send_documents_chunk_to_ws([], last=True)
             except Exception as e:
                 MutyLogger.get_instance().exception(e)
                 s: str = muty.log.exception_to_string(e)
@@ -2950,15 +2934,19 @@ class GulpPluginBase(ABC):
         source_finished: bool = True
         disconnected: bool = False
         if self._raw_ingestion:
-            # on raw ingestion, source is never done unless last chunk or canceled
-            if self._last_raw_chunk:
-                status = GulpRequestStatus.FAILED if errors else GulpRequestStatus.DONE
-            else:
-                # keep the raw ingestion ongoing if its not the last chunk
-                status = GulpRequestStatus.ONGOING
-                source_finished = False
+            # A websocket reuses this plugin for the next input packet.
+            self._docs_buffer = []
+            ingested += self._raw_pending_ingested
+            skipped += self._raw_pending_skipped
             if self._req_canceled:
                 status = GulpRequestStatus.CANCELED
+            elif errors:
+                status = GulpRequestStatus.FAILED
+            elif self._last_raw_chunk:
+                status = GulpRequestStatus.DONE
+            else:
+                status = GulpRequestStatus.ONGOING
+                source_finished = False
         else:
             # standard ingestion or query external, send WSDATA_INGEST_SOURCE_DONE on the ws
             if errors:
@@ -2999,6 +2987,7 @@ class GulpPluginBase(ABC):
         if (
             self._raw_ingestion
             and status == GulpRequestStatus.ONGOING
+            and not unloading
             and not disconnected
         ):
             # (configurable) update stats frequency on raw ingestion
@@ -3006,6 +2995,8 @@ class GulpPluginBase(ABC):
                 GulpConfig.get_instance().ingestion_raw_update_stats_chunk_frequency()
             )
             if self._raw_flush_count % freq != 0:
+                self._raw_pending_ingested = ingested
+                self._raw_pending_skipped = skipped
                 return status
 
         final_status = status
@@ -3034,6 +3025,11 @@ class GulpPluginBase(ABC):
                 source_finished=source_finished,
                 ws_disconnected=disconnected,
             )
+            if self._raw_ingestion:
+                self._raw_pending_ingested = 0
+                self._raw_pending_skipped = 0
+                self._records_processed_per_chunk = 0
+                self._records_failed_per_chunk = 0
 
             # update source field types (in background)
             from gulp.api.server_api import GulpServer
@@ -3065,6 +3061,13 @@ class GulpPluginBase(ABC):
             final_status = GulpRequestStatus.FAILED
 
         if source_finished:
+            if self._raw_ingestion:
+                # The SDK may resolve wait=True on this message. Publish it
+                # only after the final refresh and the committed stats update.
+                try:
+                    await self._send_raw_progress(final_status)
+                except Exception:
+                    MutyLogger.get_instance().exception("failed to publish raw result")
             try:
                 event_errors = list(
                     dict.fromkeys([*getattr(self._stats, "errors", []), *errors])
@@ -3082,7 +3085,9 @@ class GulpPluginBase(ABC):
     ) -> GulpRequestStatus:
         """Finalize plugin stats and always release the plugin instance."""
         try:
-            return await self.update_final_stats_and_flush(flt=flt, ex=ex)
+            return await self.update_final_stats_and_flush(
+                flt=flt, ex=ex, unloading=True
+            )
         finally:
             await self.unload()
 

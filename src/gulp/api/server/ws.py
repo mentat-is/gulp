@@ -330,7 +330,8 @@ class WsIngestRawWorker:
                                     ids_to_del.append((stream_name, msg_id))
                                     continue
 
-                                # process packet safely per-packet
+                                # Finalize the last packet once, including parser failures.
+                                ingesting = False
                                 try:
                                     # on first iteration, create stats and load plugin
                                     if not stats:
@@ -354,6 +355,7 @@ class WsIngestRawWorker:
                                             packet.data.plugin
                                         )
 
+                                    ingesting = True
                                     await mod.ingest_raw(
                                         sess,
                                         stats,
@@ -367,20 +369,10 @@ class WsIngestRawWorker:
                                         plugin_params=packet.data.plugin_params,
                                         last=packet.data.last,
                                     )
+                                    ingesting = False
                                     await mod.update_final_stats_and_flush(
                                         flt=packet.data.flt
                                     )
-
-                                    # track last and cleanup if needed
-                                    if packet.data.last:
-                                        # finalize plugin and stats
-                                        try:
-                                            mod._last_raw_chunk = True
-                                        except Exception:
-                                            pass
-                                        await mod.update_final_stats_and_flush(
-                                            flt=packet.data.flt
-                                        )
 
                                 except Exception as ex:
                                     MutyLogger.get_instance().exception(
@@ -393,9 +385,15 @@ class WsIngestRawWorker:
                                     # with another message on the same session.
                                     try:
                                         await sess.rollback()
+                                        if ingesting and packet.data.last:
+                                            # Rollback expires the worker's mapped stats.
+                                            await sess.refresh(stats)
+                                            await mod.update_final_stats_and_flush(
+                                                flt=packet.data.flt, ex=ex
+                                            )
                                     except Exception:
                                         MutyLogger.get_instance().exception(
-                                            "failed to roll back raw ingest packet session"
+                                            "failed to clean up raw ingest packet"
                                         )
 
                                 # always ack+del the message to avoid reprocessing

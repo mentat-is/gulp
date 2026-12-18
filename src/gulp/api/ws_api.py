@@ -48,7 +48,7 @@ WSDATA_USER_LOGOUT = (
 )
 WSDATA_DOCUMENTS_CHUNK = "docs_chunk"  # GulpDocumentsChunkPacket, whenever a chunk of GulpDocuments is transmitted over the ws during ingestion or query
 WSDATA_INGEST_SOURCE_DONE = "ingest_source_done"  # GulpIngestSourceDonePacket, this is sent in the end of an ingestion operation, one per source
-WSDATA_INGEST_RAW_PROGRESS = "ingest_raw_progress"  # GulpIngestRawProgress, this is sent in the end of an ingestion operation for realtime ingestion using `/ingest_raw` API or `/ws_ingest_raw` websocket
+WSDATA_INGEST_RAW_PROGRESS = "ingest_raw_progress"  # GulpIngestRawProgress
 WSDATA_REBASE_DONE = "rebase_done"  # GulpUpdateDocumentsStats, sent when a rebase operation is done via `/opensearch_rebase_by_query` API
 WSDATA_QUERY_DONE = "query_done"  # GulpQueryDonePacket, this is sent in the end of a query operation, one per single query (i.e. a sigma zip query may generate multiple single queries, called a query group)
 WSDATA_CLIENT_DATA = "client_data"  # arbitrary content, to be routed to all connected websockets having type=`WS_CLIENT_DATA`: this is used by the UI clients to communicate data each other via an ui-specific protocol, the backend just routes the packets.
@@ -469,7 +469,7 @@ class GulpIngestSourceDonePacket(BaseModel):
 
 
 class GulpIngestRawProgress(BaseModel):
-    "to signal on the websocket that ingest raw progress for realtime"
+    """Report raw ingestion progress and the final request outcome."""
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -484,8 +484,8 @@ class GulpIngestRawProgress(BaseModel):
     )
 
     status: Annotated[
-        str, Field(description="The status of the query operation (done/failed).")
-    ] = GulpRequestStatus.DONE
+        str, Field(description="Raw status (ongoing, done, failed or canceled).")
+    ] = GulpRequestStatus.ONGOING
     last: Annotated[
         bool,
         Field(
@@ -761,7 +761,7 @@ class GulpDocumentsChunkPacket(BaseModel):
     last: Annotated[
         bool,
         Field(
-            description="for query only: is this the last chunk of a query response ?",
+            description="Whether this is the final document chunk for the query or ingestion.",
         ),
     ] = False
     enriched: Annotated[

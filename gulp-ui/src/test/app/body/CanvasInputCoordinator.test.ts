@@ -8,6 +8,10 @@ import {
 import { DirtyCanvas } from "@/render-worker/RenderWorker.types";
 import { normalizeWheelDelta } from "@/utils";
 
+// Wheel math does not need the application and locale imports of these entities.
+jest.mock("@/entities/Doc", () => ({ Doc: {} }));
+jest.mock("@/entities/Source", () => ({ Source: {} }));
+
 /** Deterministic display-frame scheduler used by coordinator tests. */
 class TestFrameScheduler implements CanvasInputFrameScheduler {
 	private nextHandle = 0;

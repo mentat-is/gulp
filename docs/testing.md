@@ -37,6 +37,18 @@ convenient:
 ./test_scripts/run_tests.sh tests/integration/test_queries.py
 ~~~
 
+## Raw completion and deep pagination
+
+Run these checks against an isolated test server. The raw tests cover final
+packets with full and partial batches, websocket streams and parser errors.
+The pagination case imports 10,025 events and checks the first, last,
+adjacent, middle and out-of-range pages on a point-in-time snapshot.
+
+~~~bash
+.venv/bin/python -m pytest -v tests/integration/test_raw_completion.py \
+  tests/integration/test_queries.py::test_query_raw_paginate_supports_deep_offset_and_stable_pit_jumps
+~~~
+
 ## Ingestion cancellation
 
 Run the following checks on a test backend. For the two Graylog cases,

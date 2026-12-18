@@ -62,19 +62,23 @@ examples are provided in the integration test code:
 
 - [/ingest_raw](../tests/integration/test_ingest.py)
 - [raw plugin mapping behavior](../tests/integration/test_raw_plugin.py)
+- [raw completion across batches and packets](../tests/integration/test_raw_completion.py)
 - [/ws_ingest_raw disconnect behavior](../tests/integration/test_ws_ingest_raw_disconnect.py)
 
 > for `/ws/ingest_raw`, [here is the detailed inner working of the endpoint](../src/gulp/api/server/ws.py#async_def_ws_ingest_raw_handler)
 
 ### completing raw requests
 
-raw ingestion, by its nature, keeps the related [GulpRequestStats](../src/gulp/api/collab/stats.py) (the structure used to keep track of each request gulp is processing) always in the `ongoing` state.
+Send `last=true` on the final packet for a request. A single packet can span
+multiple OpenSearch batches. On `/ws_ingest_raw`, the worker keeps the same
+source across packets and finalizes it once. Disconnecting before the last
+packet fails the request. REST producers can also close an open request
+through `/request_set_completed`.
 
-> once a request `status` turns to `done`, `failed`, `canceled`, the engine takes care of deleting the completed requests after their `expire_time` is due: this is done automatically for non-raw requests (i.e. ingest, query, ...).
-
-while using the `/ws/ingest_raw` also handles this automatically when the websocket is closed, using the `/ingest_raw` REST endpoint the client must notify gulp when the request is done (so it can clean it up later).
-
-this may be done both via:
-
-- setting the `last` parameter when calling `/ingest_raw` (**the preferred way**)
-- using the provided `/request_set_completed` REST API
+The notification websocket distinguishes document delivery from request
+completion. A final `docs_chunk` can be empty when the last batch was full.
+Periodic `ingest_raw_progress` messages have `last=false` and `status=ongoing`.
+The worker publishes the terminal progress message with `last=true` and the
+request outcome after finalizing the statistics. On success, OpenSearch has
+refreshed the index and all accepted documents are searchable. Consumers
+can also use the terminal `stats_update` for the same request ID.

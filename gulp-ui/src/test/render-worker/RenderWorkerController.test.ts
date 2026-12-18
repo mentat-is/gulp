@@ -58,6 +58,7 @@ function createOffscreenCanvas(): OffscreenCanvas {
 		arc: jest.fn(),
 		beginPath: jest.fn(),
 		clearRect: jest.fn(),
+		closePath: jest.fn(),
 		createLinearGradient: jest.fn(
 			() =>
 				({ addColorStop: jest.fn() }) as unknown as CanvasGradient,

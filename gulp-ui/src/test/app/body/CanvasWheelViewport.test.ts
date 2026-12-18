@@ -3,6 +3,10 @@ import {
 	shouldInvalidateCanvasGeometry,
 } from "@/utils";
 
+// Wheel math does not need the application and locale imports of these entities.
+jest.mock("@/entities/Doc", () => ({ Doc: {} }));
+jest.mock("@/entities/Source", () => ({ Source: {} }));
+
 describe("Canvas coalesced wheel viewport", () => {
 	it("applies horizontal pan and anchored zoom from the same display tick", () => {
 		const result = applyTimelineWheelViewport({

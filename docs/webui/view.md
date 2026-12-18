@@ -94,6 +94,12 @@ an unvisited page is located from its logical offset. Changing any of those
 query settings closes the old snapshot and starts a new one, so newly ingested
 events become visible in the new session.
 
+Enter a page number and press Enter or leave the field to navigate. Escape
+restores the current page. Empty, fractional and out-of-range values leave
+the current page unchanged. Changing the page size returns to page 1.
+Refreshing field metadata updates the filter and sort choices without
+reloading the page as long as the effective query stays the same.
+
 If the snapshot expires before it is used, Table View shows a localized notice,
 returns to page 1 once, and creates a fresh snapshot. A superseded or canceled
 request does not replace the last successfully displayed page.

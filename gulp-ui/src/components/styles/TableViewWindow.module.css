@@ -124,6 +124,16 @@
   width: 75px;
 }
 
+.pageIndicator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pageNumber {
+  width: 86px;
+}
+
 .result {
   flex: 1 1 auto;
   min-height: 0;
