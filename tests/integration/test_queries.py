@@ -146,6 +146,8 @@ async def test_query_raw_paginate_supports_deep_offset_and_stable_pit_jumps(
     gulp_base_url, gulp_test_user, gulp_test_password
 ):
     """Paginate beyond the result window and reuse a stable PIT snapshot."""
+    from gulp_sdk import GulpClient
+
     document_count = 10_025
     marker = _unique("query_deep_pagination")
     payload = [

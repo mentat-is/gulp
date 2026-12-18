@@ -214,11 +214,15 @@ async def test_ws_ingest_stop_timeout_retains_sentinel_stream(monkeypatch):
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_ws_ingest_process_failure_rolls_back_unloads_and_finishes(monkeypatch):
+async def test_ws_ingest_process_failure_rolls_back_unloads_and_finishes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finalize a failed last packet after restoring the rolled-back stats."""
     redis_client = GulpRedis.get_instance()
     fake_redis = _FakeRedisClient()
     redis_client._redis = fake_redis
-    session = SimpleNamespace(rollback=AsyncMock())
+    session = SimpleNamespace(rollback=AsyncMock(), refresh=AsyncMock())
+    stats = SimpleNamespace()
 
     class _SessionContext:
         async def __aenter__(self):
@@ -233,10 +237,11 @@ async def test_ws_ingest_process_failure_rolls_back_unloads_and_finishes(monkeyp
     )
     monkeypatch.setattr(
         "gulp.api.server.ws.GulpRequestStats.create_or_get_existing",
-        AsyncMock(return_value=(SimpleNamespace(), False)),
+        AsyncMock(return_value=(stats, False)),
     )
+    failure = RuntimeError("packet failed")
     plugin = SimpleNamespace(
-        ingest_raw=AsyncMock(side_effect=RuntimeError("packet failed")),
+        ingest_raw=AsyncMock(side_effect=failure),
         update_final_stats_and_flush=AsyncMock(),
         unload=AsyncMock(),
     )
@@ -273,6 +278,9 @@ async def test_ws_ingest_process_failure_rolls_back_unloads_and_finishes(monkeyp
     )
 
     session.rollback.assert_awaited_once()
+    session.refresh.assert_awaited_once_with(stats)
+    plugin.update_final_stats_and_flush.assert_awaited_once()
+    assert plugin.update_final_stats_and_flush.await_args.kwargs["ex"] is failure
     plugin.unload.assert_awaited_once()
     assert fake_redis.set_calls[-1] == ("done", "1", STREAM_TTL)
 

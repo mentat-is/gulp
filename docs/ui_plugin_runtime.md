@@ -8,31 +8,40 @@ the working directory's `plugins/ui` tree.
 
 ## Two supported sources
 
-Custom plugins in `gulp-ui/src/plugins` keep the source plus companion JSON
-format. The UI discovers these pairs itself, including nested directories.
-The source filename is derived from the JSON filename, rather than the optional
-`filename` field inside that JSON. Each source must default-export a React
-component. Its current internal imports and CSS modules continue working.
+For a customer-authored plugin, start with the
+[local source example](webui/plugins.md#creating-a-custom-ui-plugin).
+The UI discovers source and companion JSON pairs in `gulp-ui/src/plugins`,
+including nested directories. The local loader strips the final `.json`
+from the relative path. For example, `acme/Panel.tsx.json` identifies
+`acme/Panel.tsx` even if the manifest declares a different `filename`.
+Each source must default-export a React component. Local imports and CSS
+modules work in a source build.
 These plugins are compiled into that developer's UI build and load even when
 the backend list is empty, unavailable, or does not mention their names.
 
 Runtime plugins are enabled by JSON manifests in
 `$GULP_WORKING_DIR/plugins/ui`. The backend lists complete, valid packages from
-that directory and its built-in UI manifest directory. Working-directory entries
+that directory and its built-in UI manifest directory. In either case, the
+assets must be present in the working directory. Working-directory entries
 take precedence over built-ins with the same id or filename. The UI loads each
 bundle from its returned URL. A locally compiled plugin takes precedence over a
-runtime plugin with the same logical `filename`, and is not mounted twice.
+runtime plugin with the same logical `filename`. A package named `Panel.tsx`
+and a local source named `acme/Panel.tsx` have different logical names.
+When moving between these two deployment methods, remove the old activation
+manifest or source pair to prevent duplicate controls.
 
 Both sources use the existing component registry, slots, props and send-data refs.
 The optional filename/slot filters for detached clients still apply to both.
-The new `login` slot mounts in the login page and authentication banner alongside
+The `login` slot mounts in the login page and authentication banner alongside
 the existing login methods. Discovery and asset delivery require no token.
 Authenticated business endpoints keep their own permission checks.
 
 ## Compiled package layout
 
-Obtain a compiled package compatible with the host UI API. Copy its `plugins/ui`
-tree into the backend working directory, preserving this layout:
+Obtain a compiled package compatible with the host UI API. The public source
+checkout supports local UI builds. Producing a separate runtime bundle requires
+the package builder. Copy the supplied `plugins/ui` tree into the backend
+working directory and preserve its layout.
 
 ```text
 customer-ui/
@@ -43,15 +52,20 @@ customer-ui/
 
 CSS is optional. Static resources are embedded, JavaScript has no extra chunks,
 and required dependency license comments remain in the JavaScript. The build
-hash covers both declared files, including the embedded translations. A manifest
-contains the existing display/slot metadata plus:
+hash covers the declared files, including the embedded translations. This sample
+manifest illustrates the [backend schema](../src/gulp/api/ui_plugins.py).
+Use the hash generated for your own assets in both the manifest and directory.
 
 ```json
 {
   "id": "TestUiPlugin.plugin",
   "filename": "TestUiPlugin.plugin.tsx",
+  "display_name": "Test UI plugin",
+  "plugin": "test_ui",
+  "version": "1.0.0",
+  "type": ["operation-menu"],
   "requires_ui_api": { "major": 1, "minor": 0 },
-  "build_hash": "<64 lowercase hexadecimal characters>",
+  "build_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "assets": ["plugin.js", "plugin.css"]
 }
 ```
@@ -67,7 +81,10 @@ individually. The backend no longer requires source files beside the manifests.
 `GET /ui_plugin_asset/{id}/{hash}/{asset}` serves the declared JavaScript or CSS
 without login, using the correct content type and public immutable caching.
 Only packages with an installed activation manifest are served. Undeclared files,
-source maps, incorrect hashes and symlinks escaping the bundle root are rejected.
+source maps, hashes that differ from the manifest and paths outside the
+working directory's `plugins/ui` root are rejected. Keep tokens and connection
+secrets out of manifests, assets and translations. Enforce permissions on each
+backend endpoint called by the plugin.
 No Python extension is needed for asset delivery.
 
 Copy the `plugins/ui/<id>/<hash>` asset directories first and then install the
@@ -87,7 +104,7 @@ the selected backend; its CORS configuration must allow module requests from the
 UI origin. This design uses native ESM URLs and does not need Blob or eval policies.
 
 Remove previously generated paid mirrors from `src/plugins` when preparing a
-public source build. `npm start` can copy paid sources from a sibling checkout
+public source build. `npm start` can copy paid sources from a local checkout
 for local development. `npm run build` uses files already present in
 `src/plugins`, which also holds locally authored plugins.
 
@@ -121,8 +138,9 @@ not exceed the host minor. Keep the API marker in `v1.ts` unchanged for compatib
 UI-only changes. Additions to the public contract can increment the minor;
 breaking signatures/behavior or an incompatible React ABI require a new major
 and rebuilding affected plugins. `v1.ts` lists the shared dependency surface to
-review; the re-exports use the current implementations directly. Local custom
-plugins are not required to migrate to this contract.
+review. The re-exports use the current implementations directly.
+Local source plugins can use internal imports. Use the public API when you
+want the same code to be eligible for runtime packaging.
 
 An entrypoint default-exports its component and can export a synchronous
 `activate(context)` function returning cleanup. Its context contains the selected
@@ -135,7 +153,8 @@ downloads are cached by backend asset URL; CSS ownership is reference counted.
 
 ## External query parameter panels
 
-Host UI API 1.1 adds the `query-external-parameters` slot. The manifest declares
+The [host contract](../gulp-ui/src/plugin-api/v1.ts) in this release is
+**1.2**. API 1.1 introduced the `query-external-parameters` slot. The manifest declares
 `backend_plugin` using the selected Python plugin's name without its `.py` or
 `.pyc` extension. The panel receives the active operation, controlled custom
 parameters and mapping selections, and a callback to enable the banner's query
@@ -148,6 +167,15 @@ Host UI API 1.2 lets panels read `queryText` and replace it with
 must require API 1.2 and place the supplied `queryField` React node exactly
 once. Otherwise the banner renders the field in its standard location.
 The banner owns validation, submission and restoration after preview.
+
+For a complete working pair, see the [Graylog component](../gulp-ui/src/plugins/graylog/Graylog.query.tsx)
+and its [source manifest](../gulp-ui/src/plugins/graylog/Graylog.query.tsx.json).
+Use `QueryExternalParameterProps` for component props. Report initial validity
+and subsequent changes through `onValidityChange`. The host disables Preview
+and Run until the active panel reports a valid state and there is query text.
+Use `onCustomParametersChange` to replace the custom parameter map and
+`onMappingChange(file, id)` to select a mapping. The latter clears an inline
+mapping, so check `hasInlineMapping` before applying defaults.
 
 Use `registerQuerySuccessHandler((query, mode) => ...)` in a React effect and
 return its cleanup function. The callback receives the trimmed submitted text
@@ -179,9 +207,13 @@ language, then its English table, then the core fallback.
 
 The host language/direction and React context remain shared. Bound dictionaries
 also follow plugin components mounted by host banner/dialog services, so portals
-retain translations. There is no second translation engine or global dictionary
-merge. Local custom locale discovery continues through the existing UI build
-mechanism.
+retain translations. Runtime dictionaries stay scoped to the bundle.
+
+Local source builds recursively merge `*.locale.<language>.json` files from
+`src/plugins` into the host tables. Prefix keys with a unique plugin name to
+avoid overwriting other labels. Include the same keys and placeholders in
+each supported UI language. Run `npm run check:locales` from `gulp-ui` to
+check each non-sample catalog against English.
 
 ## Validation
 

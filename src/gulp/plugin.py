@@ -2109,13 +2109,13 @@ class GulpPluginBase(ABC):
                 # no umapped fields in the output!
                 return {}
 
-            # update the "unmapped" node
+            # Only pass-through fields retain their source key at the top level.
+            # Keep the original values collected under gulp.unmapped intact.
             d = GulpPluginBase.build_or_update_unmapped_obj(
                 doc, source_key, source_value, as_is=self._unmapped_as_is
             )
-            if value_aliases:
-                # apply aliases
-                self._apply_value_aliases(k, d, value_aliases)
+            if value_aliases and self._unmapped_as_is:
+                self._apply_value_aliases(source_key, d, value_aliases)
             return d
 
         # determine if this is a timestamp for an extra doc and determine timestamp type, if needed

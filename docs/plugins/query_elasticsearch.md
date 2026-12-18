@@ -1,6 +1,6 @@
 # Query Elasticsearch/OpenSearch
 
-This plugin implements an extension for Gulp that enables querying and extracting data from Elasticsearch or OpenSearch indices. It transforms the query results into standardized GulpDocument objects with proper timestamp handling, context mapping, and source information. This allows users to ingest data from their Elasticsearch/OpenSearch instances directly into Gulp for analysis and correlation.
+This plugin is an [external query plugin](../plugins_and_mapping.md#external-plugins) that enables querying and extracting data from Elasticsearch or OpenSearch indices. It transforms the query results into standardized GulpDocument objects with proper timestamp handling, context mapping, and source information. This allows users to ingest data from their Elasticsearch/OpenSearch instances directly into Gulp for analysis and correlation.
 
 ## Overview
 
@@ -18,7 +18,9 @@ The query_elasticsearch plugin provides a bridge between Gulp and Elasticsearch/
 
 ## Configuration Parameters
 
-All parameters must be provided in the `custom_parameters` object when configuring the plugin. The following parameters are required:
+Pass connection settings in `plugin_params.custom_parameters`. Include the
+`username` and `password` keys even if the server accepts empty credentials.
+The current client configuration sets `verify_certs=False` for both backends.
 
 ### Required Parameters
 
@@ -52,14 +54,14 @@ All parameters must be provided in the `custom_parameters` object when configuri
 - **Type**: `string`
 - **Optional**.
 - **Default**: `None`
-- **Description**: The username for authentication with the Elasticsearch/OpenSearch instance. Leave empty if the instance does not require authentication.
+- **Description**: The username for authentication with the Elasticsearch/OpenSearch instance. Supply the key even when the value is empty.
 - **Example**: `admin`, `elasticsearch_user`
 
 #### `password`
 - **Type**: `string`
 - **Optional**.
 - **Default**: `None`
-- **Description**: The password for authentication with the Elasticsearch/OpenSearch instance. Leave empty if the instance does not require authentication.
+- **Description**: The password for authentication with the Elasticsearch/OpenSearch instance. Supply the key even when the value is empty.
 - **Example**: Your secure password
 
 #### `is_elasticsearch`
@@ -82,40 +84,46 @@ All parameters must be provided in the `custom_parameters` object when configuri
 
 #### `source_type`
 - **Type**: `string`
-- **Optional**.****
+- **Optional**.
 - **Default**: `source_id`
 - **Values**: `source_id` or `source_name`
 - **Description**: Specifies how the source value should be interpreted:
   - `source_id`: The `source_field` value is treated as a unique identifier for an existing source
   - `source_name`: The `source_field` value is a descriptive name; Gulp will create or retrieve the source by name
 - **Example**: Use `source_id` if your field contains numeric IDs, use `source_name` if it contains file paths or names
-  
-#### `context_field`
-- **Type**: `string`
-- **Required**.
-- **Description**: Specifies the name of field representing the context. In according with context_type the field value will used as context_id or context_name inside Gulp.
-- **Example**: In gulp document the name of filed is gulp.context_id
 
-#### `source_field`
-- **Type**: `string`
-- **Required**.
-- **Description**: Specifies the name of field representing the source. In according with source_type the field value will used as source_id or source_name inside Gulp.
-- **Example**: In gulp document the name of filed is gulp.source_id
-  
-## Query Format
+## Query format
 
-The query parameter must be a valid Elasticsearch/OpenSearch Query DSL JSON object, passed as a string with single quotes converted to double quotes.
+The plugin accepts an Elasticsearch/OpenSearch Query DSL object or a JSON
+string. Prefer an object to preserve quotation marks in field values.
+Use `POST /query_external` with `plugin=query_elasticsearch`, `operation_id`
+and `ws_id` as query parameters. Supply the gULP session token in the
+`token` header.
 
-## Input Parameters for Query Execution
+This preview assumes that the remote documents contain `@timestamp`,
+`host.name` and `service.name`. Replace the URL, index and authentication
+values with those for your test cluster.
 
-When executing a query, the following parameters are provided:
+```json
+{
+  "q": {"query": {"match_all": {}}},
+  "plugin_params": {
+    "custom_parameters": {
+      "uri": "https://opensearch.example.com:9200",
+      "username": "reader",
+      "password": "<password>",
+      "index": "audit-*",
+      "is_elasticsearch": false,
+      "context_field": "host.name",
+      "context_type": "context_name",
+      "source_field": "service.name",
+      "source_type": "source_name"
+    }
+  },
+  "q_options": {"preview_mode": true, "preview_mode_max_records": 10}
+}
+```
 
-### Parameter Explanations
-
-- **preview-mode**: When enabled, the plugin returns a sample of results without full ingestion into Gulp
-- **q**: The Elasticsearch/OpenSearch DSL query as a JSON string
-- **plugin**: The plugin name (`query_elasticsearch`)
-- **operation_id**: The Gulp operation identifier for this query
-- **plugin_params**: Configuration object containing:
-  - **custom_parameters**: The parameters listed in the Configuration Parameters section above
-  - **mapping_parameters**: (Optional) The mapping parameters in according with gulp documentation.
+For the full import, disable `q_options.preview_mode` and wait for the
+request's terminal status. See the [integration test](../../tests/integration/test_queries.py)
+and [mapping options](../plugins_and_mapping.md#advanced-mapping).

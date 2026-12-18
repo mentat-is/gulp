@@ -3,7 +3,10 @@
 The built-in Graylog plugin previews and imports messages from all accessible
 streams or a selection into a gULP operation. It uses the Graylog Views Search
 JSON API. The same integration targets Graylog Open and licensed editions.
-See the [verification record](query_graylog_development_plan.md) for tested versions.
+A live check on Graylog 7.2.3 matched three native message IDs against
+both the preview and imported documents with a two-message page size.
+The [integration suite](../../tests/integration/test_query_graylog.py)
+uses a simulated Graylog service for repeatable paging and error cases.
 
 ## Install and configure
 

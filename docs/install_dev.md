@@ -131,7 +131,11 @@ GULP_BIND_TO_ADDR=0.0.0.0 GULP_BIND_TO_PORT=8080 gulp
 
 ### 7. optional: installing extra plugins
 
-plugins are just files, so it is enough to copy/symlink extra plugins in `$GULP_WORKING_DIR/plugins` and `$GULP_WORKING_DIR/mapping_files`
+Install Python plugins in `$GULP_WORKING_DIR/plugins`, extensions in
+`plugins/extension`, and mapping files in `$GULP_WORKING_DIR/mapping_files`.
+See [loading plugins](plugins_and_mapping.md#loading-plugins) for dependencies,
+precedence and discovery. UI developers can [build a source plugin](webui/plugins.md#creating-a-custom-ui-plugin)
+or [install a compiled package](ui_plugin_runtime.md).
 
 ## run the web UI
 

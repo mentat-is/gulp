@@ -1,281 +1,293 @@
-- [plugins](#plugins)
-  - [loading plugins](#loading-plugins)
-    - [load order](#load-order)
-  - [plugin types](#plugin-types)
-    - [ingestion](#ingestion)
-    - [external](#external)
-    - [extension](#extension)
-    - [enrichment](#enrichment)
-    - [ui plugins](#ui-plugins)
-- [architecture](#architecture)
-  - [plugin internals](#plugin-internals)
-    - [multiprocessing and concurrency](#multiprocessing-and-concurrency)
-    - [ingestion plugins](#ingestion-plugins)
-      - [canceling an import](#canceling-an-import)
-      - [chunk ingestion callbacks](#chunk-ingestion-callbacks)
-      - [file storage](#file-storage)
-    - [enrichment plugins](#enrichment-plugins)
-    - [external plugins](#external-plugins)
-      - [call external plugins](#call-external-plugins)
-    - [extension plugins](#extension-plugins)
-      - [ADVANCED: registering and emitting events from extension plugins](#advanced-registering-and-emitting-events-from-extension-plugins)
-  - [stacked plugins](#stacked-plugins)
-    - [flow in stacked plugins](#flow-in-stacked-plugins)
-- [mapping 101](#mapping-101)
-  - [mapping files](#mapping-files)
-    - [select a mapping](#select-a-mapping)
-    - [mapping files load order](#mapping-files-load-order)
-  - [advanced mapping](#advanced-mapping)
-    - [context and source](#context-and-source)
-  - [mapping file example](#mapping-file-example)
+# Plugins
 
-# plugins
+Choose the smallest extension point that handles your data. A [mapping](#mapping-101)
+can rename or convert fields in an existing parser. Write a Python plugin for new
+parsing, enrichment, external queries or API routes. Use a [UI plugin](#ui-plugins)
+for React controls. A UI component and its matching Python plugin are deployed
+separately.
 
-gulp is made of plugins, each serving different purposes:
+- [Install and discover plugins](#loading-plugins)
+- [Choose a plugin type](#plugin-types)
+- [Build and test a custom raw plugin](#build-a-custom-raw-plugin)
+- [Plugin lifecycle and concurrency](#architecture)
+- [File ingestion](#ingestion-plugins), [cancellation](#canceling-an-import),
+  [callbacks](#chunk-ingestion-callbacks) and [file storage](#file-storage)
+- [Enrichment](#enrichment-plugins), [external queries](#external-plugins)
+  and [extensions](#extension-plugins)
+- [Stacked plugins](#stacked-plugins)
+- [Mapping selection](#select-a-mapping), [merging](#advanced-mapping)
+  and [a complete mapping file](#mapping-file-example)
 
-- `ingestion` plugins for ingesting data from local sources (i.e. log files)
-- `external` plugins to query external sources (i.e. a SIEM), and possibly ingest data into gulp at the same time
-- `extension` plugins to extend the gulp [server API](../src/gulp/api/server/)
-- `ui` plugins to extend the frontend (*just served, not used by the backend*)
+## Loading plugins
 
-## loading plugins
-
-plugins directory tree is as follows:
-
-- `ingestion` and `external` directories are in the top level `plugins directory`
-- `ui` and `extension` plugins are in the `ui` and `extension` directories respectively
+Use the working directory of the **backend process**. It defaults to
+`~/.config/gulp` for the account running gULP. For Docker, use the directory
+mounted into that container. The following tree shows the installation paths.
 
 ```text
-<plugins directory>
-|
-|__extension
-|  |__<extension plugins here>
-|__ui
-|  |__<extension plugins here>
-|
-|__<ingestion_plugin_a>
-|__<ingestion_plugin_b>
-|__<external_plugin_a>
-|__<external_plugin_b>
-
+$GULP_WORKING_DIR/
+  plugins/
+    acme_raw.py
+    enrich_acme.py
+    query_acme.py
+    extension/
+      acme_routes.py
+    ui/
+      Acme.json
+      Acme/<build_hash>/plugin.js
+  mapping_files/
+    acme.json
 ```
 
-### load order
+Install trusted plugins and their Python dependencies on every backend instance
+that can serve or execute the request. Use the same Python environment as
+gULP. A plugin runs with the permissions of that process. Keep credentials
+out of UI assets and public metadata. Restart the backend processes normally
+after installing or replacing Python code so cached modules, workers and
+extension routes agree. Keep the existing working directory, database and
+`.first_run_done` marker intact. No database reset is part of installation.
 
-a plugin is first attempted to load from `$GULP_WORKING_DIR/plugins` to allow overriding (i.e. with new/bugfixed versions).
+### Load order
 
-if not found there, the plugin is attempted to load from the main `$INSTALLDIR/plugins` directory (which, by convention, **should not be writable**).
+- Use lowercase module names and pass the filename stem, such as `acme_raw`,
+  to the API. The [loader](../src/gulp/plugin.py) checks the working directory
+  before the packaged [plugins](../src/gulp/plugins/). Extension lookup uses
+  the `extension/` subdirectory of each root.
+- Within one directory a bare name prefers `.pyc` over `.py`. An explicit suffix
+  selects that file. Move superseded files out of the search paths. Use
+  bytecode built for the backend's Python version.
+- `plugin_disabled` matches case-insensitive substrings of the resolved module
+  stem, including when the loader receives an absolute path. The default
+  configuration disables names containing `example`.
+- Check `GET /plugin_list` after authentication. Look for the expected
+  `filename`, `type`, `custom_parameters` and `data`. Listing imports modules
+  and constructs instances with `run_post_init=False`. Check the server logs
+  for missing dependencies, invalid metadata and disabled names if a plugin
+  is absent. Test the actual entrypoint as well.
 
-> an absolute path to the plugin may also be provided when calling the API, in this case the engine will attempt to load the plugin directly from the given path.
-> **this bypasses exclude rules in the configuration, so be careful when using this in production environments!**
+## Plugin types
 
-## plugin types
+| Python type | Main entrypoint | Reference |
+| --- | --- | --- |
+| `GulpPluginType.INGESTION` | `ingest_file` or `ingest_raw` | [Windows EVTX](../src/gulp/plugins/win_evtx.py), [raw](../src/gulp/plugins/raw.py) |
+| `GulpPluginType.ENRICHMENT` | `enrich_documents`, `enrich_single_document` | [WHOIS](../src/gulp/plugins/enrich_whois.py) |
+| `GulpPluginType.EXTERNAL` | `query_external` | [Elasticsearch/OpenSearch](../src/gulp/plugins/query_elasticsearch.py), [Graylog](plugins/query_graylog.md) |
+| `GulpPluginType.EXTENSION` | `post_init` | [AI assistant](../src/gulp/plugins/extension/ai_assistant.py), [Graylog connection](../src/gulp/plugins/extension/graylog_connection.py) |
 
-gulp support different plugin types, even if they share all [the same architecture](../src/gulp/plugin.py).
+### Ingestion
 
-### ingestion
+For common formats, try the [CSV](plugins/csv.py.md), [JSON](plugins/json.py.md),
+[regex](plugins/regex.py.md) or [SQLite](../src/gulp/plugins/sqlite.py) parser
+with a mapping first. A [stacked plugin](#stacked-plugins) can reuse a parser
+and add processing to its results.
 
-- Apache's standard `access.log` and `error.log`
-- Windows `evtx`
-- Windows `registry` hives
-- Systemd `journal` files
-- A few of the Zimmerman tools' output files
-- A few Autopsy exports files
-- Chrome `history` and `webdata` db files
-- Network capture `pcap` and `pcapng` files
-- Email message boxes using `mbox` and plain `eml` files
-- Teamviewer's `connection_incoming.txt`
+### External
 
-Along side the specific ones we also provide some generic "base" plugins which can be used as a base to build your own plugins!
+Use an [external query plugin](#external-plugins) for a searchable service.
+Use a [bridge](integration.md) to push records from another application.
 
-- Generic `sqlite` databases
-- Generic single-line text files via the `regex` plugin
-- Generic `csv` files
+### Extension
 
-### external
+An [extension](#extension-plugins) registers routes or subscribes to events at
+startup. Install it under `plugins/extension/`.
 
-- `elasticsearch` to **query and ingest** from an external source based on `Elasticsearch` or `Opensearch` (i.e. Wazuh)
-- [`query_graylog`](plugins/query_graylog.md) to preview and import messages
-  from all accessible Graylog streams or a selection.
+### Enrichment
 
-### extension
+An [enrichment plugin](#enrichment-plugins) augments existing indexed documents.
 
-- [`graylog_connection`](plugins/query_graylog.md) registers stream discovery
-  and initializes the private Graylog connection settings.
-- use [`example_extension`](../src/gulp/plugins/example/example_extension.py) plugin as a base.
+### UI plugins
 
-### enrichment
+Build [local source plugins](webui/plugins.md#creating-a-custom-ui-plugin) into
+your UI or install [compiled packages](ui_plugin_runtime.md) under `plugins/ui`.
+The backend serves runtime assets anonymously. It does not execute the JavaScript.
 
-- [enrich_whois](../src/gulp/plugins/enrich_whois.py) to enrich one or more documents with whois information
-- ...
+## Build a custom raw plugin
 
-### ui plugins
+This example accepts JSON records with a severity prefix in `event.original`.
+It extracts the level and message and keeps the original text. It inherits the
+raw plugin's packet decoder, mapping support, counters and cancellation handling.
+Save the following module as `plugins/acme_raw.py` in a **test** backend's
+working directory.
 
-UI plugins add React components to application slots. Custom source plugins in
-`gulp-ui/src/plugins` are discovered by the frontend independently of the backend.
-Precompiled runtime plugins are enabled by JSON manifests in `PLUGIN_DIR/ui`;
-the backend lists these through `/ui_plugin_list` and serves their declared
-assets anonymously, including before login. The backend does not execute the
-JavaScript. Build and deploy these packages using
-[Runtime UI plugins](ui_plugin_runtime.md); source development is described in
-the [web UI plugin guide](webui/plugins.md).
+```python
+from typing import Any, override
 
-# architecture
+from gulp.api.opensearch.structs import GulpDocument
+from gulp.plugins.raw import Plugin as RawPlugin
 
-While plugins can be as complex as needed, a basic plugin **must** implement the functions:
 
-- `display_name`: returns the display name of the plugin
-- `type`: may be `ingestion`, `extension`, `external`
-- `_record_to_gulp_document`: this is called automatically by the engine on each record in the source being processed
+class Plugin(RawPlugin):
+    """Split a severity prefix from raw log messages."""
 
-then, different methods may be implemented:
+    @override
+    def display_name(self) -> str:
+        """Return the label shown in the plugin list."""
+        return "ACME raw logs"
 
-- `ingest_file`: implemented in `ingestion` plugins, this is the entrypoint to ingest a file.
-  - look in [win_evtx](../src/gulp/plugins/win_evtx.py) for a complete example.
+    @override
+    async def _record_to_gulp_document(
+        self, record: dict, record_idx: int, **kwargs: Any
+    ) -> GulpDocument:
+        """Extract optional LEVEL|message fields before standard raw mapping."""
+        original = record.get("event.original")
+        if isinstance(original, str):
+            level, separator, message = original.partition("|")
+            if separator and level.strip():
+                record = {
+                    **record,
+                    "log.level": level.strip().lower(),
+                    "message": message.strip(),
+                }
+        return await super()._record_to_gulp_document(record, record_idx, **kwargs)
+```
 
-- `ingest_raw`: may be implemented in plugi requiring data ingestion from a raw buffer.
-  - the [`raw`](../src/gulp/plugins/raw.py) plugin ingests pre-processed `GulpDocuments`
+Start the test backend with this file installed. Run the following script with
+the [Python SDK](https://github.com/mentat-is/gulp-sdk) and set `GULP_BASE_URL`,
+`GULP_TEST_USER` and `GULP_TEST_PASSWORD` for that backend. The account needs
+permission to create operations and ingest and query events. The script creates
+a uniquely named operation and leaves it available for inspection.
 
-- `query_external`: implemented by `external` plugins, queries and ingest from an external source.
-  - look in [query_elasticsearch](../src/gulp/plugins/query_elasticsearch.py) for a complete example.
-  - `GulpQueryExternalParameters` holds parameters to query the external source, including the `plugin` and `GulpPluginParameters` to be used.
+```python
+import asyncio
+import os
+from uuid import uuid4
 
-- `enrich_documents` and `enrich_single_document`: implemented in `enrichment` plugins to enrich one or more document.
+from gulp_sdk import GulpClient
 
-other *optional* methods to implement are:
 
-- `custom_parameters`: returned by the `plugin_list` API, this defines each custom parameter the plugin support and may be used by the UI to build a configurator for the plugin.
-  - they are passed to the plugin via `GulpPluginParameters.custom_parameters` dict.
-  - they are available to the plugin at runtime (after `_initialize` has been called)  via `self._plugin_params.custom_parameters`.
+async def check_plugin() -> None:
+    """Verify discovery, ingestion and indexed fields in a new operation."""
+    async with GulpClient(os.environ["GULP_BASE_URL"]) as client:
+        await client.auth.login(os.environ["GULP_TEST_USER"], os.environ["GULP_TEST_PASSWORD"])
+        plugins = await client.plugins.list()
+        assert any(p["filename"] == "acme_raw.py" for p in plugins)
+        op = await client.operations.create("acme_" + uuid4().hex[:12])
+        print(op.id)
+        await client.ensure_websocket()
+        result = await client.ingest.raw(
+            operation_id=op.id,
+            plugin_name="acme_raw",
+            data=[{
+                "@timestamp": "2026-01-01T00:00:00Z",
+                "gulp.context_id": "sensor1",
+                "gulp.source_id": "audit",
+                "event.original": "WARN|Disk nearly full",
+                "event.sequence": 1,
+            }],
+            params={"last": True},
+            wait=True,
+        )
+        assert result.status == "done"
+        page = await client.queries.query_raw_paginate(
+            op.id, {"query": {"match_all": {}}}, {"limit": 10, "offset": 0}
+        )
+        assert page["total_hits"] == 1
+        doc = page["docs"][0]
+        assert doc["log.level"] == "warn"
+        assert doc["message"] == "Disk nearly full"
+        assert doc["event.original"] == "WARN|Disk nearly full"
 
-- `tags`: returned by the `plugin_list` API, defines tags to categorize the plugin
-- `version`: the plugin version string
-- `desc`: the plugin description
-- `depends_on`: if the plugin dependens on other plugins, they are listed here.
 
-> look at [GulpPluginBase](../src/gulp/plugin.py) for a complete list of methods and properties a plugin may implement.
+asyncio.run(check_plugin())
+```
 
-## plugin internals
+For another wire format, implement `ingest_raw` on `GulpPluginBase` and call
+`await super().ingest_raw(...)` with the original `chunk`, `last`, filter and
+parameters. Decode each packet and pass each record to `await self.process_record(...)`.
+The [raw protocol](integration.md#completing-raw-requests) distinguishes HTTP
+packet acknowledgement from final request completion.
 
-the base class [GulpPluginBase](../src/gulp/plugin.py) handles most of the complex orchestration while the plugin focuses on the external source specific implementations.
+# Architecture
 
-the base class provides:
+Each Python module exposes a class named `Plugin` derived from
+[GulpPluginBase](../src/gulp/plugin.py). Its two abstract methods are
+`display_name()` and `type()`. Implement or inherit the entrypoints for your
+type. Plugins that call `process_record` also need a record converter.
+An extension that only registers routes requires no record converter.
 
-- Document buffering and batch processing
-- Websocket streaming
-- Ingestion into Gulp's Opensearch
-- Statistics tracking
-- Mapping file handling
+## Plugin internals
 
-the plugins must implement:
+- The inherited constructor accepts `path`, `module_name`, `pickled=False` and
+  keyword arguments. Keep construction free of registrations and network calls.
+  Put runtime setup in `post_init`.
+- Optional metadata methods include `desc()`, `version()`, `tags()`, `regex()`,
+  `data()`, `custom_parameters()` and `depends_on()`. The loader checks that
+  named plugin dependencies exist. Install Python package dependencies separately.
+- Declare custom fields with [GulpPluginCustomParameter](../src/gulp/structs.py)
+  and pass values in `plugin_params.custom_parameters`. Base initialization
+  checks for missing required keys and fills defaults. Validate allowed values
+  and combinations in the plugin. Read them from
+  `self._plugin_params.custom_parameters` after calling the base entrypoint.
+- Use `await GulpPluginBase.load(...)` for a plugin you load yourself and
+  `await plugin.unload()` in a `finally` block. gULP owns the lifetime of the
+  instance it passed the request to.
 
-- for `ingestion` plugins:
-  - format parser to extract single records.
-- for `enrichment` plugins:
-  - the logic to enrich one or more documents
-- for `external` plugins:
-  - the logic to connect to the external server.
-  - query conversion
-  - record format conversion
-- for `extension` plugins, they may install additional `API routes` during gulp initialization.
+### Multiprocessing and concurrency
 
-### multiprocessing and concurrency
+Queued ingestion and external query work runs in workers. Previews can run in
+the API process. Keep request state on the instance and use the provided
+`AsyncSession` only within its owning task. Open a separate session for
+independent background work.
 
-`ingest_file`, `query_external` are guaranteed to be called in a task running in a *worker process*, so each ingest/query operation will run in parallel, unless `preview_mode` is set.
+- Use `GulpServer.spawn_bg_task(coro, name=task_name)` for a coroutine in
+  the current process. A duplicate active name prevents a second task from
+  starting. The process tracks these tasks and awaits cancellation at shutdown.
+- Offload blocking reads to `GulpProcess.get_instance().thread_pool` with
+  `asyncio.get_running_loop().run_in_executor(...)`. See the
+  [JSON parser](../src/gulp/plugins/json.py).
+- Only the main process can call
+  `await GulpServer.get_instance().spawn_worker_task(func, *args, wait=True)`.
+  Pass a serializable async callable and arguments. Keep sessions and open
+  connections in their owning process.
 
-> gulp spawns different worker processes at startup (controlled by `workers_max` in the configuration) to maximize the usage of available cores, using both `multiprocessing` and `asyncio` to run lenghty operations (queries, ingestion) `concurrently` and in `parallel` as much as possible.
+### Ingestion plugins
 
-following are basic rules to use multiprocessing and concurrency effectively in gulp plugins:
+Follow [win_evtx.py](../src/gulp/plugins/win_evtx.py) for the full file
+signature and [raw.py](../src/gulp/plugins/raw.py) for a byte stream.
 
-- both `main` and `worker` processes can spawn `background async tasks` which runs in the current process without blocking the process event loop.
-  gULP cancels and awaits these tasks when that process shuts down.
+1. Choose defaults with `self._ensure_plugin_params(...)` when needed. Call
+   the matching base entrypoint once. It initializes the request, custom
+   parameters and mappings.
+2. Parse the source. Call `await self.process_record(record, record_idx, flt=flt)`
+   for each record. Stop when it returns `False`, including at the preview limit.
+   Let request and source cancellation exceptions propagate.
+3. The engine calls `_record_to_gulp_document` inside `process_record`. Map
+   fields using `await self._process_key(key, value, fields, **kwargs)` and
+   merge the returned fields. Return a [GulpDocument](../src/gulp/api/opensearch/structs.py),
+   a document dictionary, a list of documents or `None` to skip a record.
+   Preserve the source text and a stable event sequence.
+4. The engine buffers documents or collects them for preview. Leave the final
+   flush, statistics and completion messages to the caller in the
+   [ingestion API](../src/gulp/api/server/ingest.py). A file preview has no
+   persisted request statistics.
 
-  ```python
-  async def fun(param1, param2):
-      ...
-  coro = fun()
-  GulpApiRestServer.spawn_bg_task(coro)
-  ```
+To try the file examples, save the sample input and the accompanying JSON
+parameters in separate files. The following helper takes an authenticated
+SDK client, a test operation ID, a plugin name and those two paths. Call it
+inside an async function, for example
+`await upload(client, op.id, "csv", "audit.csv", "params.json")`.
 
-- moreover, a dedicated `thread pool` is also available for both `main` and `worker` processes.
+```python
+import json
+from pathlib import Path
 
-  ```python
-  # for example, a running task may run code in a separated thread
-  loop = asyncio.get_running_loop()
-  fut: asyncio.Future = loop.run_in_executor(
-      GulpProcess.get_instance().thread_pool,
-      self._read_file,
-      q,
-      file_path,
-      encoding,
-      keys,
-  )
-  ```
+from gulp_sdk import GulpClient
 
-  > for an example on how to effectively use another thread, look at the [json plugin](../src/gulp/plugins/json.py)
 
-- **in the main process only**, a plugin may also run a coroutine in one of the worker processes using the `process` pool.
-
-  ```python
-    async def fun(param1, param2, param3):
-        ...
-    
-    # run fun in an async task in a worker process, thanks to aiomultiprocess
-    await GulpServer.get_instance().spawn_worker_task(fun, param1, param2, param3)
-  ```
-
-- in `external`, `ingestion`, `enrich` plugins a `collab` session is guaranteed to exist when `ingest_file`, `ingest_raw`, `query_external`, `enrich_documents` are called: **this session is valid in the `current running` task only**.
-
-### ingestion plugins
-
-`ingestion` plugins must implement `ingest_file` and/or `ingest_raw` (the ingestion entrypoints).
-
-this is how the data flows through an `ingestion plugin` when ingesting into gulp through `ingest_file` API.
-
-~~~mermaid
-sequenceDiagram
-    participant Engine as Gulp Engine
-    participant Base as GulpPluginBase
-    participant Plugin as Plugin
-    participant Parser as Format parser
-    participant Mapper as Field Mapper
-    participant Storage as SeaweedFS File Storage
-    
-    Engine->>Storage: upload if plugin_params.store_file is set
-    Engine->>Plugin: ingest_file(file_path)
-    Plugin->>Base: super().ingest_file()
-    Base-->>Plugin: Initialize state
-    Plugin->>Base: _initialize()
-    Base-->>Plugin: Load mappings
-
-    Plugin->>Parser: Initialize source file parser
-
-    loop For each record
-        Parser-->>Plugin: Get next record
-        Plugin->>Plugin: _record_to_gulp_document()
-        Plugin->>Plugin: Parse event data
-
-        loop For each record element
-            Plugin->>Base: _process_key()
-            Base->>Mapper: Map fields to ECS
-            Mapper-->>Plugin: Return mapped fields
-        end
-
-        Plugin->>Base: process_record()
-        Base->>Base: Buffer records
-        opt When buffer full
-            Base->>Base: Check the current request status
-            alt Canceled
-                Base->>Base: Discard unsent documents and stop
-            else Active
-                Base-->>Engine: Ingest to OpenSearch
-                Base-->>Engine: Stream accepted documents to the websocket
-            end
-        end
-    end
-
-    Base-->>Engine: Send completion status
-~~~
+async def upload(
+    client: GulpClient, operation_id: str, plugin: str, path: str, params_path: str
+) -> None:
+    """Upload a file with the SDK parameters from a JSON file."""
+    await client.ensure_websocket()
+    result = await client.ingest.file(
+        operation_id=operation_id,
+        plugin_name=plugin,
+        file_path=path,
+        params=json.loads(Path(params_path).read_text(encoding="utf-8")),
+        wait=True,
+    )
+    assert result.status == "done"
+```
 
 #### canceling an import
 
@@ -293,520 +305,274 @@ For a running single-source file import, wait for `source_processed` to reach
 one before comparing final counters and indexed documents. The cancellation
 response and `time_finished` alone can precede this update.
 
-#### chunk ingestion callbacks
+#### Chunk ingestion callbacks
 
-There are two flavours of chunk ingestion callbacks:
+A request-local `GulpPluginParameters._chunk_ingestion_callback` is an internal
+Python callback. It cannot be set in REST JSON. The worker awaits it with the
+session and accepted documents, plus `index`, `req_id`, `ws_id`, `user_id` and
+`operation_id` as keywords. This also applies to the upper layers of a stack.
 
-1. **Request‑scoped** callbacks – `GulpPluginParameters._chunk_ingestion_callback` is an `internal-only` (not usable through `plugin_params` in the REST API)
-  callback that can be set to process documents **after** being ingested into OpenSearch (i.e. to send alerts if certain conditions are met). These are
-  installed on a per-request basis by setting `GulpPluginParameters._chunk_ingestion_callback`.
-  The callback is executed in the worker process that handles the ingestion and **only affects the current request**.
-  
-  > usually this is set by an `extension` plugin performing ingestion via the `GulpPluginBase.ingest_raw` method, but may also be set by a stacked `ingestion` or `external` plugins: the upper plugin may just set `GulpPluginParameters._chunk_ingestion_callback` then call `ingest_file`/`query_external` in the lower plugin to perform the ingestion.
+For a global listener, see [example_chunk_callbacks.py](../src/gulp/plugins/example/example_chunk_callbacks.py).
+Subscribe in the main process. gULP snapshots listener presence when each
+source initializes. It avoids constructing events with no matching listener.
+Document delivery over the notification WebSocket is independent of subscriptions.
 
-1. **Global ingestion callbacks** – allows `extension` plugins to receive every ingested chunk from every running plugin/s, regardless of which request produced it.
+- `GulpCoreEvent.CHUNK_PRE_INGEST` runs before the bulk write. The worker
+  waits up to 30 seconds. A listener receives `event.data` with the chunk,
+  index, IDs, plugin and optional filter. Return `None` to preserve it or
+  return a replacement dictionary with a `chunk` list of document dictionaries.
+- `GulpCoreEvent.CHUNK_POST_INGEST` reports accepted documents after the
+  WebSocket delivery step and request-local callbacks. The worker publishes
+  the event without waiting for listener results.
 
-A global callback lives in an `extension` plugin that subscribes to one or both chunk events:
+#### File storage
 
-- `GulpCoreEvent.CHUNK_POST_INGEST` (`chunk_post_ingest`) is published after a chunk is pushed to OpenSearch and the matching websocket packet has been queued.
-- `GulpCoreEvent.CHUNK_PRE_INGEST` (`chunk_pre_ingest`) is published before a chunk is ingested. The worker waits up to 30 seconds for listeners and uses the returned `result["chunk"]` for ingestion.
+Set `plugin_params.store_file` to `true` for file ingestion when investigators
+need the original binary. A plugin that always stores files can call
+`plugin_params = self._ensure_plugin_params(plugin_params)` and set
+`plugin_params.store_file = True` before calling `super().ingest_file`.
+The engine starts an S3-compatible upload during initialization and waits
+for the task before unloading the plugin. Documents refer to the stored
+object through `gulp.storage_id`, even when the mapping changes their context
+or source. Preview and raw ingestion skip this upload.
 
-Listeners subscribe in the main process and implement `on_event(event)`. Workers use Redis to deliver enabled events back to the main process, where listeners run in subscription order. Listener presence is snapshotted when a source initializes: if no matching listener exists, gULP does not construct or publish that source's pre/post event. Mandatory document websocket delivery is independent and remains enabled.
+### Enrichment plugins
 
-The event data contains the chunk, index, request/websocket/operation/user IDs, plugin name, and optional ingestion filter. A pre-ingest listener returns a dictionary to replace the data passed to the next listener. It must retain a valid `chunk` list; returning `None` preserves the current data.
+The base class implements both `enrich_documents` and the singular
+`enrich_single_document`. Override the entrypoints when you need extra
+validation, filtering or initialization. Delegate shared processing to the
+corresponding base methods.
 
-an example is provided in [example_chunk_callbacks](../src/gulp/plugins/example/example_chunk_callbacks.py) plugin.
+Implement `_enrich_documents_chunk` to process the list of document dictionaries.
+Respect requested fields and the operation scope. Pass the enriched list and
+the original callback arguments to `await super()._enrich_documents_chunk(...)`
+so upper plugins can process the result. See the [small enrichment example](../src/gulp/plugins/example/enrich_example.py)
+and [WHOIS](../src/gulp/plugins/enrich_whois.py) for a complete implementation.
 
-#### file storage
+### External plugins
 
-a plugin may decide to store a file on the provided SeaweedFS instance via `GulpPluginParameters.store_file`: if this is set, the engine uploads the file while ingesting it. Every resulting document has `gulp.storage_id` set to that stored object's ID, even when mappings override its context or source.
+Implement `query_external` and call `await super().query_external(...)` first.
+The base method initializes the plugin, including mappings and preview state.
+Open the remote client, translate the query if necessary, page through results
+and call `await self.process_record(...)` for each record. Stop on `False`.
+Close the remote client on success, failure and cancellation. Avoid treating
+a failed page as a successful end of results.
 
-file storage is helpful when the original file itself is binary and is needed for the investigation: usually the plugin should set `GulpPluginParameters.store_file` to `True` in `ingest_file` prior to calling engine's `ingest_file`:
+| Mode | Plugin return value | Client result |
+| --- | --- | --- |
+| Preview | `(total_hits, self.preview_chunk())` | HTTP response with preview documents |
+| Import | `(processed_count, total_hits)` | Pending request followed by progress and final statistics |
 
-  ~~~python
-  @override
-  async def ingest_file(
-    self,
-    sess: AsyncSession,
-    stats: GulpRequestStats,
-    user_id: str,
-    req_id: str,
-    ws_id: str,
-    index: str,
-    operation_id: str,
-    context_id: str,
-    source_id: str,
-    file_path: str,
-    original_file_path: str = None,
-    flt: GulpIngestionFilter = None,
-    plugin_params: GulpPluginParameters = None,
-    **kwargs,
-) -> GulpRequestStatus:
-    # typical ingest_file setup ...
-    plugin_params = self._ensure_plugin_params(
-        plugin_params, mapping_file="windows.json"
-    )
-    # set store_file and call super
-    plugin_params.store_file=True
-    await super().ingest_file(...)
-    
-    # rest of the plugin code as normal ...
-    # ...
-  ~~~
+See [query_elasticsearch.py](../src/gulp/plugins/query_elasticsearch.py) for
+the basic interface and [query_graylog.py](../src/gulp/plugins/query_graylog.py)
+for server-managed credentials, page boundaries and cancellation checks.
+A plugin may expose `{"query_options_mode": "total_limit"}` from `data()`
+to opt into the [total limit editor](ui_plugin_runtime.md#external-query-parameter-panels).
+The plugin implements the limit when fetching results.
 
-### enrichment plugins
+#### Call external plugins
 
-enrichment plugins takes one or more `GulpDocuments` and returns them augmented with extra data: they are meant to work on data already stored in gulp's Opensearch.
+Use `POST /query_external`. Pass `operation_id`, `ws_id` and the `plugin` name
+as query parameters. The JSON body contains the source-specific `q`,
+`plugin_params` and `q_options`. Set `q_options.preview_mode` for a preview.
+Provide inputs in `plugin_params.custom_parameters` and mapping choices in
+`plugin_params.mapping_parameters`. Follow the selected plugin's connection
+model. See the [Graylog request](plugins/query_graylog.md#query-and-mapping)
+and [Elasticsearch/OpenSearch request](plugins/query_elasticsearch.md).
 
-they must implement `enrich_documents`, `enrich_single_documents` and `_enrich_documents_chunk`.
+### Extension plugins
 
-[here is a basic example](../src/gulp/plugins/example/enrich_example.py).
-
-here is the illustrated data flow for the [enrich_whois plugin](../src/gulp/plugins/enrich_whois.py), which enriches gulp data with whois information.
-
-```mermaid
-sequenceDiagram
-    participant Engine as Gulp Engine
-    participant Plugin as enrich_whois Plugin
-    participant WHOIS as WHOIS Service
-
-    Engine->>Plugin: enrich_documents(docs, params)
-    Plugin->>Plugin: extract host fields from docs
-    loop For each entity (IP/hostname)
-        Plugin->>Plugin: check cache for WHOIS data
-        alt Not in cache
-            Plugin->>WHOIS: perform WHOIS lookup
-            WHOIS-->>Plugin: return WHOIS info
-            Plugin->>Plugin: cache WHOIS result
-        else In cache
-            Plugin->>Plugin: use cached WHOIS info
-        end
-        Plugin->>Plugin: enrich document with WHOIS data
-    end
-    Plugin-->>Engine: return enriched documents
-```
-
-### external plugins
-
-this is how the data flows through an `external` plugin when querying and ingesting from an external source.
-
-~~~mermaid
-sequenceDiagram
-    participant Engine as Gulp Engine
-    participant Base as GulpPluginBase
-    participant Plugin as ExternalSource Plugin
-    participant ExternalSource as External Server
-
-    Engine->>Plugin: query_external()
-    Plugin->>Base: super().query_external()
-    Base-->>Plugin: Initialize state
-    Plugin->>Base: _initialize()
-    Base-->>Plugin: Load mappings
-
-    Plugin->>ExternalSource: Connect & execute query
-    ExternalSource-->>Plugin: Stream results
-
-    loop For each record
-        Plugin->>Plugin: _record_to_gulp_document()
-        Plugin->>Base: process_record()
-        Base->>Base: Buffer records
-        Base->>Base: _ingest_chunk_and_or_send_to_ws()
-        Base-->>Engine: Stream to websocket
-        Base-->>Engine: Ingest to OpenSearch
-    end
-
-    Plugin->>Base: _source_done()
-    Base-->>Engine: Send completion status
-~~~
-
-> note that from gulp's point of view, an `external` plugin is just like an `ingestion` plugin which source is external and queried via `query_external` instead of `ingest_file`, so the flow is very similar to the one described above for `ingestion` plugins.
->
-#### call external plugins
-
-to query an external source with an `external plugin`, a client uses the `query_external` API:
-
-1. specify the `plugin` to be used (must implement `query_external`)
-2. pass the specific `GulpPluginParameters.custom_parameters`, which may include i.e. `uri`, `username`, `password` to allow the plugin to connect to the external source
-3. pass the `q` parameter, which is the query in the `external specific DSL(Domain Specific Language) format`.
-4. optionally pass the `q_options` parameter, which controls how the query is performed (*not all parameters may be supported by the plugin*)
-
-> look at [test_query_external_optional](../tests/integration/test_queries.py) in the query tests for an example usage
-
-### extension plugins
-
-extensions plugins starts with gulp and mostly runs **in the main process context** (but may use gulp workers as well).
-
-they may be used to extend gulp API, i.e. implement new sign-in code, ...
-
-> this is [just an example](../src/gulp/plugins/example/example_extension.py) which adds a REST API entrypoint and runs sample code in a worker when the API is called.
-
-~~~mermaid
-sequenceDiagram
-    participant App as FastAPI App
-    participant Plugin as Extension Plugin
-    participant Base as GulpPluginBase
-    participant Worker as Worker Process
-    participant WS as WebSocket Queue
-
-    Note over Plugin: Plugin Initialization
-    Plugin->>Base: Inherit from GulpPluginBase
-    Plugin->>Base: super().__init__(path, pickled)
-
-    alt Main Process Init
-        Plugin->>App: _add_api_routes()
-        App-->>Plugin: Register /example_extension endpoint
-    else Worker Process Init
-        Plugin->>Plugin: Re-initialize in worker
-    end
-
-    Note over Plugin: API Request Handling
-    App->>Plugin: example_extension_handler()
-    Plugin->>Base: Check user session
-    Plugin->>Worker: Spawn _example_task in worker
-
-    Worker->>Worker: _run_in_worker()
-    Worker->>WS: Send updates via WebSocket
-
-    Worker-->>Plugin: Task completion
-    Plugin-->>App: Return JSendResponse
-~~~
+Use `GulpPluginType.EXTENSION` and implement `async def post_init(self, **kwargs)`.
+Guard route registration and subscriptions with `self.is_running_in_main_process()`.
+Keep initialization safe when a worker reconstructs the plugin. Use the
+[AI assistant](../src/gulp/plugins/extension/ai_assistant.py) as a reference.
+The [Graylog connection extension](../src/gulp/plugins/extension/graylog_connection.py)
+shows how to register a route, authenticate the caller, check operation access
+and delegate a request to another plugin.
 
 #### ADVANCED: registering and emitting events from extension plugins
 
-Some extension plugins may want to receive events from other plugins or the core itself, or emit custom events. The event API is available from `gulp.events`:
+Import `events`, `GulpCoreEvent`, `GulpEvent` and `GulpEventReply` from
+[gulp.events](../src/gulp/events.py). In the main-process branch of
+`post_init`, call `events.subscribe(self, [GulpCoreEvent.USER_LOGIN, "acme.changed"])`.
+Implement `async def on_event(self, event: GulpEvent)`. Plugin unload
+unsubscribes the listener automatically.
 
-```python
-from gulp.events import GulpCoreEvent, GulpEvent, GulpEventReply, events
+- Emit a notification with `await events.emit("acme.changed", data={"value": 1})`.
+  Custom names are lowercase and namespaced. Main and worker processes can
+  emit events. Listeners execute in the main process.
+- Add `wait=True` to obtain a `GulpEventResult`. The default timeout is
+  30 seconds. Listeners run in order. A dictionary replaces the data for
+  the next listener. A `GulpEventReply(result=..., stop=True)` also stops
+  the chain. Waited broadcasts are unsupported.
+- Redis Pub/Sub provides at-most-once delivery. Notifications have no durable
+  retry queue. See the [custom event example](../src/gulp/plugins/example/example_custom_internal_event.py).
 
-events.subscribe(self, [GulpCoreEvent.USER_LOGIN, "my_plugin.changed"])
+## Stacked plugins
 
-async def on_event(self, event: GulpEvent) -> dict | GulpEventReply | None:
-    return None
+Reuse a parser or enrichment implementation with
+`await self.setup_stacked_plugin("csv")` or the appropriate lower plugin
+name. The upper and lower plugins must have the same type. Stacking supports
+ingestion, enrichment and external query plugins. See
+[stacked_example.py](../src/gulp/plugins/example/stacked_example.py) and
+[Chrome history over SQLite](../src/gulp/plugins/chrome_history_sqlite_stacked.py).
 
-await events.emit("my_plugin.changed", data={"value": 1})
-result = await events.emit("my_plugin.changed", data={"value": 1}, wait=True)
-events.unsubscribe(self)
-```
+### Flow in stacked plugins
 
-Custom event names must be lowercase, namespaced strings. Notification emission returns after Redis accepts the publication; listener failures are logged. A waited event has a 30-second default end-to-end timeout, runs listeners sequentially, and returns `GulpEventResult`. Returning a dictionary replaces the data for the next listener. `GulpEventReply(result=..., stop=True)` replaces it and stops the chain. Waited broadcast events are not supported.
+1. Initialize the upper plugin through its base entrypoint. Load the lower
+   instance with `setup_stacked_plugin` and delegate to its entrypoint.
+2. The lower parser produces documents. The upper
+   `_record_to_gulp_document` receives a **dictionary** for each converted
+   document and returns a dictionary with the desired changes. For enrichment
+   the corresponding hook is `_enrich_documents_chunk`.
+3. Release the lower instance with `await lower.unload()` in a `finally`
+   block. Let the engine flush the stack's shared buffer.
 
-Subscriptions are main-process-only. Emission works in main and worker processes, but listeners always run in the main process. Events use non-durable, at-most-once Redis Pub/Sub delivery with no retry or redelivery. Plugin unload automatically unsubscribes its listener.
+`plugin_params.stacked_plugin` overrides the lower plugin selected by the
+outermost plugin. Keep the replacement compatible with the expected input
+and parameters. For direct use of a parser without automatic stacking,
+see how [mbox.py](../src/gulp/plugins/mbox.py) uses `load_plugin_direct` with
+[eml.py](../src/gulp/plugins/eml.py).
 
-A complete example is provided by [example_custom_internal_event](../src/gulp/plugins/example/example_custom_internal_event.py), which emits custom events from both main and worker processes.
-  
-## stacked plugins
+# Mapping 101
 
-`ingestion`, `enrichment`, `external` plugins may be stacked above another plugin of the same type (**only one stacking is supported**), as a `lower` and `higher` plugin: the idea is the `lower` plugin processes the source data into basic `GulpDocuments`, while the `higher` plugin further process/enrich each document generated by the lower plugin.
+A mapping associates input keys with event fields. Prefer existing ECS field
+names when they describe the data. Use a distinct namespace for custom
+fields. A mapping can be sufficient for a new CSV, JSON, SQLite or regex
+source without writing a Python parser.
 
-stacked plugins are usually based on generic *ingestion* plugins such as `csv` or [sqlite](../src/gulp/plugins/sqlite.py)
+## Mapping files
 
-An example of a basic stacked plugin is [stacked_example](../src/gulp/plugins/example/stacked_example.py), or for a real one you may look at [chrome_history](../src/gulp/plugins/chrome_history_sqlite_stacked.py) which sits on top of the [sqlite](../src/gulp/plugins/sqlite.py) plugin.
+Store a UTF-8 JSON file in `$GULP_WORKING_DIR/mapping_files/`. Use strict
+JSON without comments or trailing commas. The top-level `metadata.plugin`
+array identifies compatible plugins for discovery. The UI groups files
+under the first plugin name and matches its `.py` and `.pyc` variants.
+The `mappings` object maps IDs to [GulpMapping](../src/gulp/api/mapping/models.py)
+definitions. Check the installed filenames and IDs with `GET /mapping_file_list`.
 
-### flow in stacked plugins
+### Select a mapping
 
-stacking is handled by the engine, which basically does this `for every record` being processed in the source document:
-
-- always process the record with the `lower` plugin's `_record_to_gulp_document` or `_enrich_documents_chunk`
-- if there is a plugin stacked on top, calls its `_record_to_gulp_document` or `_enrich_documents_chunk` for further processing.
-
-```mermaid
-flowchart TD
-    A(Record) -->|parsed by| B[Lower plugin]
-    B --> |Generates GulpDocument| C[Stacked plugin]
-    C --> |Modifies GulpDocument| D(Ingest)
-```
-
-- stacked plugins must call `setup_stacked_plugin(lower_plugin)` in their `ingest_file`, `ingest_raw`, `query_external` entrypoints (depending on where it is needed) and then process the record using the corresponding lower plugin's `ingest_file`, `ingest_raw`, `query_external` entrypoints.
-
-  Set `GulpPluginParameters.stacked_plugin` to replace that default lower plugin for a request. For example, an existing plugin stacked on `csv` can use the installed `csv_pro` plugin without code changes:
-
-  ```json
-  {
-    "plugin_params": {
-      "stacked_plugin": "csv_pro"
-    }
-  }
-  ```
-
-- some plugins may want to bypass the engine and call lower's `_record_to_gulp_document` by itself: so, they must use `load_plugin` instead of `setup_stacked_pugin` in their initialization: for an example of this, look at the [mbox](../src/gulp/plugins/mbox.py) which sits on top of the [eml](../src/gulp/plugins/eml.py) plugin.
-
-# mapping 101
-
-`ingestion` and `external` plugins both support mapping files through [GulpPluginParameters](../src/gulp/structs.py), to customize mapping for both ingested documents and/or documents returned from an `external` query.
-
-mapping can be done both through `mapping files` and/or via direct definition of the mappings in the [GulpPluginParameters](../src/gulp/structs.py) structure.
-
-## mapping files
-
-a mapping file basically instructs a plugin how to parse fields from the log, using a simplified `json` stucture.
-
-in creating mappings try to adhere to one of the following conventions (ordered from most to least preferred):
-
-  1. `ECS` standard defined by elastic [here](https://www.elastic.co/guide/en/ecs/current/index.html)
-  2. `gulp.<meaningful_name>.*` such as `gulp.http.query_params_<name>` or `gulp.pcap.<protocol_field>`
-  3. anything else
-
-remember, the more standardized the logs we collect are, the easier it will be to create and share detection rules and query snippets!
-
-> [Mapping files](../src/gulp/mapping_files/) are extremely useful when using a base plugin such as the `csv`, `sqlite` or `regex` plugins: just with a mapping file, one may i.e. use the `csv` plugin to parse a log without creating a full python plugin!
-
-### select a mapping
-
-when a plugin parses the input data, it needs to know which mapping to select, since a mapping file may contain more than one `GulpMapping`, i.e. the mapping file for [mtfecmd](../src/gulp/mapping_files/mftecmd_csv.json) to be used with the [csv](../src/gulp/plugins/csv.py)plugin.
-
-this is done via [GulpPluginParameter.mapping_id](../src/gulp/structs.py), which tells the plugin to use `mapping_id` as the key in the (possibly multiple) [GulpMapping](../src/gulp/api/mapping/models.py) defined in the file (or in `mappings` directly, as we will see in the next section...).
-
-> if no `mapping_id` is provided, the first mapping found in the specified mapping is used.
-
-### mapping files load order
-
-mapping files load order follows the same rules as [plugins](#loading-plugins):
-
-a mapping file is first attempted to load from `$GULP_WORKING_DIR/mapping_files` to allow overriding (i.e. with new/bugfixed versions).
-
-if not found there, the plugin is attempted to load from the main `$INSTALLDIR/mapping_files` directory (which, by convention, **should not be writable**).
-
-> as for plugins, loading a mapping file via an absolute path is possible as well, even though not recommended in production.
-
-## advanced mapping
-
-sometimes, it may be useful to directly specify the mappings when calling a plugin (i.e. to extend the mapping provided via a `mapping file` with further definitions): this may be done via [GulpPluginParameters.mapping_parameters](../src/gulp/structs.py), which allows you to also specify `mappings`, `additional_mapping_files`, `additional_mappings`.
-
-- **mappings**: this simply allows to load the mappings from the defined [dict[str, GulpMapping]](../src/gulp/structs.py) instead than from `mapping_file`, which will be ignored if specified.
-  `mapping_id` behaviour applies the same as described above for `mapping_file`.
-
-- **additional_mapping_files**: this allows to specify a list of tuples `(mapping_file,mapping_id)`, i.e. `[("windows.json", "windows")]` to extend the mapping obtained via `mapping_file` or `mappings`.
-  one or more [GulpMapping](../src/gulp/api/mapping/models.py) to be used are choosen from each `tuple.mapping_file`,`tuple.mapping_id` in the given list and **merged with the mappings already selected by the engine via `GulpMappingParameters.mapping_file` or `ulpMappingParameters.mappings`.
-
-- **additional_mappings**: same as for `additional_mapping_files` but specifies the mappings directly without using files.
-
-example setup of [GulpPluginParameters](../src/gulp/structs.py) for an advanced mapping:
-
-```python
-async def test_splunk(use_full_set: bool = False, ingest_only: bool = False):
-    ingest_token = await GulpAPIUser.login("ingest", "ingest")
-    assert ingest_token
-
-    # set plugin parameters
-    plugin_params: GulpPluginParameters = GulpPluginParameters()
-    plugin_params.custom_parameters["uri"] = "http://localhost:8089"
-    plugin_params.custom_parameters["username"] = "admin"
-    plugin_params.custom_parameters["password"] = "password"
-    plugin_params.custom_parameters["index"] = SPLUNK_INDEX
-    plugin_params.override_chunk_size = 200
-
-    # add additional windows mapping
-    plugin_params.mapping_parameters.additional_mapping_files = [
-        ("windows.json", "windows")
-    ]
-
-    # and some custom mappings for this incident only
-    additional_mappings: dict = {
-        "custom": GulpMapping(
-            fields={
-                "Porta_di_destinazione": GulpMappingField(
-                    ecs="destination.port", force_type="int"
-                ),
-                "Porta_di_origine": GulpMappingField(
-                    ecs="source.port", force_type="int"
-                ),
-                "Nome_applicazione": GulpMappingField(ecs="process.name"),
-                "Indirizzo_di_destinazione": GulpMappingField(ecs="destination.ip"),
-                "Indirizzo_di_origine": GulpMappingField(ecs="source.ip"),
-                "EventCode": GulpMappingField(ecs="event.code"),
-                "ID_processo": GulpMappingField(ecs="process.pid", force_type="int"),
-            }
-        )
-    }
-    plugin_params.mapping_parameters.additional_mappings = additional_mappings
-
-    # this is the query
-    q = 'sourcetype="WinEventLog:Security" Nome_applicazione="blabla.exe"'
-
-    # test ingest preview
-    q_options: GulpQueryParameters = GulpQueryParameters()
-    q_options.preview_mode = True
-    preview: dict = await GulpAPIQuery.query_external(
-        guest_token,
-        TEST_OPERATION_ID,
-        q=[q],
-        plugin=SPLUNK_PLUGIN,
-        plugin_params=plugin_params,
-        q_options=q_options,
-    )
-    total_hits = preview["total_hits"]
-    len_data = len(preview["docs"])
-    assert total_hits == 10
-    assert len_data == 10
-```
-
-### context and source
-
-when performing ingestion via external plugins (or using the `ingest_raw` or `ws_ingest_raw` API with a custom raw plugin different than the [default](../src/gulp/plugins/raw.py)), it is particularly important to use the [GulpMappingParameters.is_gulp_type](../src/gulp/api/mapping/models.py) parameter to indicate which fields in the records represents a `context` and/or a `source` (and if they represent names or ids on the `collab database`).
-
-> Gulp needs to group data in a `GulpOperation` in one or more `GulpContext`(i.e. the hosts involved), each one having one or more `GulpSource`: each source corresponds to a `timeline` horizontal band in the UI.
-
-when using the `ingest_file` API this is usually not needed, since you pass `context` and `source` as parameters (`source` is derived from the filename): anyway, overriding with mappings is possible there as well if needed, i.e. when having a file which have the context/source information internally.
-
-## mapping file example
-
-Here's a commented example mapping file, further details in the [model definition source](../src/gulp/api/mapping/models.py)
+Pass these parameters for a JSON Lines file and the [mapping below](#mapping-file-example).
+For an SDK file upload, this object is the `params` argument of `client.ingest.file`.
 
 ```json
 {
-  "metadata": {
-    // lists the plugins this mapping file supports: this allows the UI to correlate plugins and mapping files via the `mapping_file_list` API
-    "plugin": [
-      "sqlite.py"
-    ]
-  },
-  // one or more supported mappings, each key is a `mapping_id`
-  "mappings": {
-    // the `mapping_id`
-    "autofill": {
-      // optional: if set, sets `event.code` for all(*) the documents generated by this mapping. either, it is plugin responsibility to set it.
-      // (*): this is ignored for extra documents generated with `extra_doc_with_event_code`, as explained later.
-      "event_code": "autofill_date_created",
-      // optional: if set, sets `agent.type` for all the documents generated by this mapping. either, it is plugin responsibility to set it.
-      "agent_type": "chromium",
-      // optional: if set, matching fields in the source document are ignored and not included in the generated document/s.
-      "exclude": ["field1", "field2"],
-      // optional: if set, only matching fields in the source document are processed and included in the generated document/s.
-      "include": ["field1", "field2"],
-      // if the document, in the end of processing, does not have "gulp.context_id" set, a default context is created with this name
-      "default_context": "my_default_ctx",
-      // if the document, in the end of processing, does not have "gulp.source_id" set, a default source is created with this name
-      "default_source": "my_default_src",
-      // default encoding for strings for plugins using this mapping (https://docs.python.org/3/library/codecs.html#standard-encodings). if not set, the plugin itself will decide which encoding to use (usually "utf-8"...).
-      "default_encoding": "utf-8",
-
-      // "fields" represents the fields (= keys in the source document) to map
-      //
-      // each field option is processed in the following order:
-      //
-      // 1. if `is_gulp_type` is set, processing stops here and the value is treated as a gulp context or source (read the specific docs below)
-      // 2. if `flatten_json` is set, processing stops here and the value is a JSON object which fields gets flattened, recursively, as "source_key.field.inner_field.another_inner_field" and such (and each is processed independently then, i.e. can be assigned mapping and options)
-      // 3. if `force_type` is set, source[key] value is forced to this type
-      // 4. if `multiplier` is set, source[key] value is multiplied by this value.
-      // 5. if `is_timestamp` is set, source[key] value is converted to nanoseconds from the unix epoch according to type ("generic", "chrome", "windows_filetime"). if the type is "generic" and "timestamp_format" is set, the given format is used to parse the timestamp string.
-      // 6. if 'extra_doc_with_event_code' is set on a field, step 7 is ignored and an additional document is created with the given `event.code` and `@timestamp` set to the value of the field.
-      // 7. finally, source[key] value transformed from the steps above is mapped to ECS one or more fields as defined in `ecs`, resulting in one or more fields in the resulting document.
-      // 8. in the very end, if "value_aliases" is set, the value is replaced according to the aliases defined in the mapping file before being returned
-    
-      // NOTE: source fields not listed here will be stored with `gulp.unmapped.` prefix.
-      "fields": {
-        // the field name (source field) in the original document
-        "TheField": {
-          // this may be a string or a []: this allows mapping a single field to one or more target document fields.
-          // in this example, whenever in the source document "field" is found, its mapped to "gulp.html.form.field.name" in the resulting document.
-          // NOTE: mapping to "@timestamp" is a special case here since it is used by gulp to set the document timestamp: it is not necessary to specify "is_timestamp" for "@timestamp" since it's implicit, but it is possible to specify "timestamp_format" and "multiplier" if needed.
-          "ecs": "gulp.html.form.field.name"
-        },
-        "value": {
-          "ecs": "gulp.html.form.field.value",
-          // if "force_type" is set, "value"'s value is converted to "int", "str" or "float" PRIOR to being ingested
-          "force_type": "int"
-        },
-        "id":{
-            // if set, flattens "id" (which is a json object) in the resulting document (and discard "id" itself)
-            // the resulting flattened fields (as you see in the example below) are immediately available
-            "flatten_json": true
-        },
-        // i.e. with flatten_json then you have id.xxx.yyy.zzz in the document and you can map them as well
-        "id.orig_h": {
-            "ecs": [
-                "source.address"
-            ]
-        },
-        "my_context": {
-          // if "is_gulp_type" is set, it can be used to handle GulpContext and GulpSource in the generated document as described in api/mapping/models.py::GulpMappingField
-          //
-          // this may also have an `ecs` mapping set: in such case, the field is also mapped as normally to the given name.
-          //
-          // note that this overrides any context/source originating from the `ingest_file` API, if set.
-          "is_gulp_type": "context_name"
-        },
-        "date_created": {
-          // since in gulp every document needs at least a "@timestamp", either it is mapped here to a field or it is the responsibility of the plugin to set it.
-          // the engine, with the plugin's cooperation if needed, will take care of the necessary conversion ("@timestamp" is stored as an ISO-8601 string) and also generates `gulp.timestamp` as `nanoseconds from unix epoch`.
-          // NOTE: "@timestamp" supports numeric and standard timestamp strings (as python dateutil parser supports): to support custom time format, also set "timestamp_format" here (for "@timestamp" there is no need to also set "is_timestamp" to "generic" since it's implicit).
-          "ecs": "@timestamp",
-          // this is a special flag to indicate the **original** timestamp (prior to gulp's processing) is an int or a numeric string and needs to be multiplied: this may also be a fraction (i.e. 0.5) to indicate division.
-          "multiplier": 1000000000,
-        },
-        "a_chrome_timestamp": {
-          "ecs": "chrome_ts",
-          // this is a special flag to indicate this field refer to a timestamp (in the original document), and gulp allows to handle it as:
-          // 
-          // - `chrome`: webkit numeric timestamp from 1601
-          // - `windows_filetime`: windows numeric timestamp from 1601 in unit of 100 nanoseconds
-          // - `generic`: a format compatible with gulp time strings, i.e. any supported by python dateutil parser
-          // 
-          // any of these will be converted to nanoseconds from the unix epoch.
-          "is_timestamp": "chrome"
-        },
-        "another_timestamp_string": {
-          "ecs": "date.started",
-          "is_timestamp": "generic",
-          // if "timestamp_format" and "is_timestamp is set to "generic", the engine uses this format to parse the timestamp string in the source document: if it failes (or timestamp_format is not set), it falls back to a dateutil parser which supports a wide variety of formats.
-          "timestamp_format": "%Y-%m-%d %H:%M:%S"
-        }
-        "date_last_used": {
-          // if "extra_doc_with_event_code" is set, this field represents a timestamp and a further document will be generated alongside the `main` document.
-          //
-          // in this example, in the extra document the following will be set:
-          //
-          // - "@timestamp" will be set to this "date_last_used" value (flags like `multiplier` or `is_timestamp_chrome` are processed as well, if set)
-          // - "event.code" will be set to "autofill_date_last_used" (so the mapping's `event_code` flag above is ignored here)
-          //
-          // for this to work, one main timestamp must be selected as the main and mapped as "@timestamp", i.e.
-          //
-          // "field_name": {
-          //    "ecs": "@timestamp"
-          // }
-          //
-          // and mapping's "event_code" must be set to indicate the main `event.code`.
-          //
-          // setting `extra_doc_with_event_code` for multiple fields allows to generate multiple documents from a single source (i.e. if an event has multiple timestamp like `creation_time`, `modify_time`, ...)
-          //
-          "extra_doc_with_event_code": "autofill_date_last_used",
-          "multiplier": 1000000000,
-        }
-      },
-      // if set, allows to alias values after being processed by the mapping pipeline.
-      // in the following example, whenever "network.direction" is mapped, if its value is "%%14592" it is replaced with "inbound", if "%%14593" it is replaced with "outbound".
-      // moreover, if the mapping is used in a special case identified by "special_case_1", the aliases are assigned other values (in this case, they are just inverted)
-      // this may be used to handle special cases where the same field may have different meanings in different contexts and can be controlled by the plugin via `self._record_type` which may be set during record processing (if it is not set, the `default` aliases are used).
-      "value_aliases": {
-        // the source key POST-mapping
-        "network.direction": {
-            // the default case
-            "default": {
-                // the original value in the document for "network.direction" and the new value (alias) to be used
-                "%%14592": "inbound",
-                "%%14593": "outbound"
-            },
-            "special_case_1": {
-                "%%14592": "outbound",
-                "%%14593": "inbound"
-            }
-        }
-      }
+  "plugin_params": {
+    "custom_parameters": {"mode": "line"},
+    "mapping_parameters": {
+      "mapping_file": "acme.json",
+      "mapping_id": "audit"
     }
-  },
-  // this is **internally** used only by the `sigma_query` API: it allows, during conversion of a sigma query to a raw OpenSearch query, to target only documents with specific `logsource.service`.
-  "sigma_mappings": {
-      // this is the `logsource.service" listed in the sigma rule
-      "application": {
-          // this is the FIELD NAME in the documents
-          "service_field": "winlog.channel",
-          // these are possible values for FIELD NAME in the documents (they're matched as substring CASE SENSITIVE)
-          // basically, the sigma is "patched" after conversion to match only documents with i.e. `winlog.channel` = any of the values in `service_values`.
-          "service_values": [
-              "Application"
-          ]
-      },
-    // more may be added ...
   }
 }
 ```
+
+Set `mapping_id` explicitly when a file contains several mappings. The shared
+loader defaults to the first mapping when the ID is omitted. Individual
+plugins can impose additional rules. For example, Graylog requires an ID
+and either a mapping file or inline mappings.
+
+### Mapping files load order
+
+Use the filename relative to the mapping root. gULP checks the working
+directory before its [packaged mappings](../src/gulp/mapping_files/).
+Use distinct filenames to keep custom mappings separate from built-ins.
+
+## Advanced mapping
+
+The [mapping loader](../src/gulp/api/mapping/mapping_utils.py) combines options
+inside `plugin_params.mapping_parameters` in this order.
+
+1. Nonempty inline `mappings` select the base definitions in preference to
+   `mapping_file`. Each object key is a mapping ID.
+2. `additional_mapping_files` is an ordered list of `[filename, mapping_id]`
+   pairs. The loader merges each selected mapping's **fields** into the base.
+3. `additional_mappings` is an object of named inline mappings. Their fields
+   are merged last. A later definition for the same source key replaces the
+   earlier field definition. Mapping-level settings stay with the base.
+
+This example extends the file below and converts a text port to an integer.
+
+```json
+{
+  "mapping_file": "acme.json",
+  "mapping_id": "audit",
+  "additional_mappings": {
+    "network": {
+      "fields": {
+        "port": {"ecs": "destination.port", "force_type": "int"}
+      }
+    }
+  }
+}
+```
+
+### Context and source
+
+Each event belongs to one operation, context and source. File ingestion
+normally provides a context and derives the source from the file. For
+external queries and raw packets, plan how to populate both IDs.
+Use `GulpMappingField.is_gulp_type` on an input field to select
+`context_name`, `context_id`, `source_name` or `source_id`. A name resolves
+or creates a named object. An ID selects the identifier directly. A routing
+field can also populate an ECS field. Process the context before its source.
+`default_context` and `default_source` provide fallback names when a converted
+document lacks these IDs. A document still missing either ID is skipped.
+
+### Mapping file example
+
+Save this file as `acme.json` and ingest a line such as
+`{"time":"2026-01-01T00:00:00Z","host":"sensor1","action":"open","direction":"IN","port":"443"}`
+using the `json` plugin. The event has `event.action` set to `open` and
+`network.direction` set to `inbound`. With the default server settings
+the extra `port` field remains a string under `gulp.unmapped`. The
+[additional mapping](#advanced-mapping) converts it to `destination.port`.
+
+```json
+{
+  "metadata": {"plugin": ["json.py"]},
+  "mappings": {
+    "audit": {
+      "agent_type": "acme",
+      "event_code": "audit",
+      "default_encoding": "utf-8",
+      "fields": {
+        "time": {"ecs": "@timestamp", "is_timestamp": "generic"},
+        "host": {"ecs": "host.name"},
+        "action": {"ecs": "event.action"},
+        "direction": {"ecs": "network.direction"}
+      },
+      "value_aliases": {
+        "network.direction": {"default": {"IN": "inbound", "OUT": "outbound"}}
+      }
+    }
+  }
+}
+```
+
+Define `value_aliases` by **output field name**. For a mapped field, use
+its ECS destination. The plugin looks up the current record type and falls
+back to `default` when that type has no alias table. Values stored under
+`gulp.unmapped` keep their original content. Setting `unmapped_as_is` to
+`true` on the mapping keeps extra fields at the top level, where aliases
+can target their original names. Both the server's
+`ingestion_allow_unmapped_fields` and the request's
+`plugin_params.override_allow_unmapped_fields` must allow extra fields.
+
+The [field model](../src/gulp/api/mapping/models.py) and
+[processing helpers](../src/gulp/api/mapping/mapping_utils.py) cover additional options.
+
+| Option | Use |
+| --- | --- |
+| `include`, `exclude` | Limit the input keys passed through the mapping. Exclusion takes precedence. |
+| `ecs` | Map one source key to a field name or a list of target names. |
+| `flatten_json` | Flatten a nested JSON value and map its dotted keys. |
+| `force_type`, `multiplier` | Convert a scalar to `str`, `int` or `float` and scale numeric values. |
+| `is_timestamp`, `timestamp_format` | Use `generic`, `chrome` or `windows_filetime`. A custom format can parse a generic time. Map the main time to `@timestamp`. |
+| `extra_doc_with_event_code` | Create an additional event for another timestamp. Set the main mapping's `event_code` and map its primary timestamp. See [MFTECmd](../src/gulp/mapping_files/mftecmd_csv.json). |
+| `value_aliases` | Translate mapped values by destination name, using the default table or a plugin-specific record type. |
+| `unmapped_as_is` | Keep unmapped fields at the top level when permitted. Otherwise the shared mapper normally puts them under `gulp.unmapped`. Check [raw ingestion](integration.md#the-raw-plugin) for its own defaults. |
+
+A mapping file can also include top-level `sigma_mappings` to associate a
+Sigma log source service with `service_field` and `service_values`. See
+[windows.json](../src/gulp/mapping_files/windows.json) for working definitions.

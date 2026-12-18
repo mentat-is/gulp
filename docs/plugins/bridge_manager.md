@@ -54,7 +54,7 @@ The **Bridge Manager** is a Gulp extension plugin that manages external bridge a
 A **Gulp Bridge** is an external microservice (or a "standard" application) that connects Gulp to an external data source (e.g., a SIEM, Velociraptor instance, network sensor, or any other log source). The bridge:
 
 1. Fetches or receives data from the external source
-2. Transforms it into the required format (GulpDocument)
+2. Formats each packet for the selected ingestion plugin
 3. Sends data to Gulp via the `/ingest_raw` REST API or `/ws_ingest_raw` WebSocket
 
 Bridges are useful when:
@@ -101,8 +101,8 @@ Bridges are useful when:
           │ (Velociraptor)  │                 │ (Custom SIEM)   │
           │                 │                 │                 │
           │  Exposes:       │                 │  Exposes:       │
-          │  /start_ingest  │                 │  /start_ingest  │
-          │  /stop_ingest   │                 │  /stop_ingest   │
+          │ /start_ingestion│                 │ /start_ingestion│
+          │ /stop_ingestion │                 │ /stop_ingestion │
           |  /health_check  |                 |  /health_check  |
           └────────┬────────┘                 └────────┬────────┘
                    │                                   │
@@ -119,7 +119,7 @@ Bridges are useful when:
 2. **Task Creation**: User requests ingestion via `/create_start_ingestion`
 3. **Ingestion Start**: Bridge Manager calls the bridge's `/start_ingestion` endpoint
 4. **Data Flow**: Bridge fetches data and sends it to Gulp via `/ingest_raw` or `/ws_ingest_raw`
-5. **Task Completion**: User stops ingestion via `/stop_ingestion` or bridge reports status via `set_bridge_task_status`
+5. **Task Completion**: User stops ingestion via `/stop_ingestion` or bridge reports status via `/set_bridge_task_status`
 
 ## Prerequisites
 
@@ -144,9 +144,7 @@ To see all registered bridges:
 curl -X POST "http://localhost:8080/list_bridges" \
   -H "Content-Type: application/json" \
   -H "Token: YOUR_GULP_TOKEN" \
-  -d '{
-    "flt": {}
-  }'
+  -d '{}'
 ```
 
 **Response:**
@@ -176,11 +174,6 @@ curl -X POST "http://localhost:8080/create_start_ingestion?bridge_id=a1b2c3d4e5&
   -H "Content-Type: application/json" \
   -H "Token: YOUR_GULP_TOKEN" \
   -d '{
-    "plugin": "raw",
-    "mapping_parameters": {
-      "mapping_file": "your_mapping.json",
-      "mapping_id": "default"
-    },
     "custom_parameters": {
       "source_query": "EventType=FileCreation",
       "poll_interval_sec": 5
@@ -192,16 +185,15 @@ curl -X POST "http://localhost:8080/create_start_ingestion?bridge_id=a1b2c3d4e5&
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `token` | query | Gulp authentication token with INGEST permission |
+| `token` | header | Gulp authentication token with INGEST permission |
 | `bridge_id` | query | ID of the bridge to use (from `/list_bridges`) |
 | `operation_id` | query | Gulp operation ID to ingest data into |
 | `plugin_params` (body) | `GulpPluginParameters` | Configuration for the bridge and ingestion |
 
-**The `plugin_params` body** follows the `GulpPluginParameters` structure:
-
-- `plugin`: The ingestion plugin to use (usually `raw`)
-- `mapping_parameters`: Field mapping configuration (see [Mapping documentation](./plugins_and_mapping.md#mapping-101))
-- `custom_parameters`: Bridge-specific parameters (varies by bridge implementation)
+The request body is a `GulpPluginParameters` object. The manager forwards it
+to the bridge as `plugin_params`. Agree on the `custom_parameters` keys with
+the bridge author. The bridge selects the ingestion plugin when sending data
+and can forward [mapping parameters](../plugins_and_mapping.md#mapping-101).
 
 **Response:**
 
@@ -231,21 +223,13 @@ curl -X POST "http://localhost:8080/list_ingestion_tasks" \
 curl -X POST "http://localhost:8080/list_ingestion_tasks" \
   -H "Content-Type: application/json" \
   -H "Token: YOUR_GULP_TOKEN" \
-  -d '{
-    "flt": {
-      "status": "ongoing"
-    }
-  }'
+  -d '{"status": "ongoing"}'
 
 # Filter by bridge
 curl -X POST "http://localhost:8080/list_ingestion_tasks" \
   -H "Content-Type: application/json" \
   -H "Token: YOUR_GULP_TOKEN" \
-  -d '{
-    "flt": {
-      "bridge_id": "a1b2c3d4e5"
-    }
-  }'
+  -d '{"bridge_id": "a1b2c3d4e5"}'
 ```
 
 **Task Status Values:**
@@ -255,7 +239,9 @@ curl -X POST "http://localhost:8080/list_ingestion_tasks" \
 | `ongoing` | Task is actively ingesting data |
 | `done` | Task completed successfully |
 | `failed` | Task encountered an error (check `error` field) |
-| `null` | Task is created but not started or has been stopped |
+| `stopped` | Task was stopped via the manager |
+| `canceled` | Bridge reported cancellation |
+| `null` | Newly created task awaiting startup |
 
 ### 5. Stop an Ingestion Task
 
@@ -268,7 +254,7 @@ curl -X POST "http://localhost:8080/stop_ingestion" \
   -d '"task123456"'
 ```
 
-The task status will be reset to `null` and can be restarted later.
+After a successful stop, the manager sets the task status to `stopped`.
 
 ### 6. Delete an Ingestion Task
 
@@ -293,17 +279,10 @@ Lists all registered bridges. Supports filtering.
 | `flt` | body | `GulpCollabFilter` | No | Filter criteria |
 | `req_id` | query | string | No | Request tracking ID |
 
-**Filter Examples:**
+Filter by bridge name. Send the filter directly as the request body.
 
 ```json
-// Filter by status
-{ "status": "ready" }
-
-// Filter by name
-{ "names": ["my_bridge"] }
-
-// Filter by URL pattern (if supported)
-{ "url": "http://localhost:8888" }
+{"names": ["my_bridge"]}
 ```
 
 ---
@@ -320,17 +299,10 @@ Lists ingestion tasks. Supports filtering.
 | `flt` | body | `GulpCollabFilter` | No | Filter criteria |
 | `req_id` | query | string | No | Request tracking ID |
 
-**Filter Examples:**
+Filter by operation and task status.
 
 ```json
-// Filter by bridge
-{ "bridge_id": "abc123" }
-
-// Filter by operation
-{ "operation_ids": ["op123"] }
-
-// Filter by status
-{ "status": "ongoing" }
+{"operation_ids": ["op123"], "status": "ongoing"}
 ```
 
 ---
@@ -353,11 +325,6 @@ Creates an ingestion task and instructs the bridge to start ingesting data.
 
 ```json
 {
-  "plugin": "raw",
-  "mapping_parameters": {
-    "mapping_file": "windows.json",
-    "mapping_id": "windows"
-  },
   "custom_parameters": {
     "query": "SELECT * FROM events",
     "interval": 10
@@ -468,9 +435,9 @@ The Bridge Manager can be configured via `gulp_cfg.json`:
 
 ## Related Documentation
 
-- [Integration Guide](./integration.md) - How bridges feed data to Gulp
-- [Plugins and Mapping](./plugins_and_mapping.md) - Understanding ingestion plugins and field mapping
-- [Architecture](./architecture.md) - Gulp's overall architecture
+- [Integration Guide](../integration.md) - How bridges feed data to Gulp
+- [Plugins and Mapping](../plugins_and_mapping.md) - Understanding ingestion plugins and field mapping
+- [Architecture](../architecture.md) - Gulp's overall architecture
 - [Python SDK](https://github.com/mentat-is/gulp-sdk) - Python SDK for building bridges
 
 ---
@@ -486,11 +453,19 @@ You must implement the following HTTP endpoints:
 |----------|--------|-------------|
 | `/start_ingestion` | POST | Start ingesting data for a task |
 | `/stop_ingestion` | POST | Stop ingesting data for a task |
-| `/health_check`   | GET | Return bridge status and active task | 
+| `/health_check` | POST | Return the bridge status |
+
+Validate `Authorization: Bearer <bridge_token>` on all three callbacks.
+Return HTTP 200 on success. The manager sends JSON for start and stop.
+A bridge can report task completion to Gulp with
+`POST /set_bridge_task_status?bridge_task_id=task_id`, a Gulp `token` header
+and a JSON body such as `{"status":"done","error":null}`.
 
 ### `/start_ingestion` Request
 
-Gulp will call this endpoint with:
+The manager sends a JSON body containing the following fields. This example
+shows the bridge-specific custom parameters. Other plugin parameters can
+also appear with their defaults.
 
 ```json
 {
@@ -498,16 +473,10 @@ Gulp will call this endpoint with:
   "bridge_task_id": "task_id",
   "operation_id": "gulp_operation_id",
   "plugin_params": {
-    "plugin": "raw",
-    "mapping_parameters": { ... },
-    "custom_parameters": { ... }
+    "custom_parameters": {"source_query": "EventType=FileCreation", "poll_interval_sec": 5}
   }
 }
 ```
-
-**Headers:**
-- `Authorization: Bearer <bridge_token>` (the token your bridge provided at registration)
-- `Content-Type: application/json`
 
 ### `/stop_ingestion` Request
 
@@ -520,42 +489,36 @@ Gulp will call this endpoint with:
 
 ### `/health_check` Request
 
+The manager sends a POST with an empty body. A ready bridge returns HTTP 200
+and this JSON response.
+
 ```json
-{
-  "status": "bridge status",
-  "active_tasks_count": 2,
-}
+{"status": "ready"}
 ```
 
 ### Bridge Registration
 
-Your bridge should register with Gulp on startup:
+Register with a Gulp token that has `INGEST` permission. URL-encode the
+query values. Use HTTPS and redact query strings from logs because the
+registration URL includes the bridge secret.
 
 ```bash
-curl -X POST "http://gulp-host:8080/register_bridge?token=INGEST_TOKEN&name=my_bridge&url=http://my-bridge:8888&bridge_token=MY_SECRET_TOKEN"
+curl -X POST "https://gulp.example.org/register_bridge?name=my_bridge&url=https%3A%2F%2Fbridge.example.org&bridge_token=BRIDGE_SECRET" \
+  -H "token: YOUR_GULP_TOKEN"
 ```
 
-The `bridge_token` is a secret your bridge generates and provides to Gulp. Gulp will use this token in the `Authorization` header when calling your bridge's endpoints.
+Keep the returned `data.bridge_id` for starting tasks. The bridge generates
+`bridge_token` for callbacks. Use a separate Gulp token for API calls to Gulp.
 
 ### Sending Data to Gulp
 
-Once ingestion is started, your bridge should fetch data from the external source and send it to Gulp:
+Use the [SDK raw ingestion example](../plugins_and_mapping.md#build-a-custom-raw-plugin)
+with the operation ID supplied by the manager. Select `raw` for a JSON array
+of event dictionaries or install a custom decoder on the backend.
 
-**Via REST API:**
-```bash
-curl -X POST "http://gulp-host:8080/ingest_raw?token=INGEST_TOKEN&operation_id=xxx&context=my_context&source=my_source" \
-  -H "Content-Type: application/json" \
-  -d '[
-    {
-      "@timestamp": "2024-01-15T10:30:00.000Z",
-      "gulp.timestamp": 1705312200000000000,
-      "event.code": "file_created",
-      "file.path": "/var/log/auth.log"
-    }
-  ]'
-```
-
-**Via WebSocket:**
-Connect to `ws://gulp-host:8080/ws_ingest_raw` for real-time streaming.
-
-For API reference to build a bridge, see the [Python SDK](https://github.com/mentat-is/gulp-sdk) repository.
+For direct HTTP requests, send `POST /ingest_raw` with the Gulp `token`
+header and the query parameters `operation_id`, `ws_id` and `plugin`.
+Use multipart form data with a JSON `payload` part (for example `{}`) and
+an `application/octet-stream` part named `f` containing the encoded packet.
+Set `last=true` on the final packet. For continuous streams see the
+[WebSocket integration guide](../integration.md) for `/ws_ingest_raw`.

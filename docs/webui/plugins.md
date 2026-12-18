@@ -35,11 +35,13 @@ saving through the shared-object API.
 
 ## Runtime Model
 
-Local source/companion JSON pairs are discovered directly from `src/plugins`.
+Local source/companion JSON pairs are discovered recursively in
+`gulp-ui/src/plugins`. A source file's path relative to that directory becomes
+its logical filename, including subdirectories.
 Runtime packages keep their JSON manifests and precompiled assets together under
 the backend's `plugins/ui` directory and are imported from its public asset URLs.
-A local plugin takes precedence when both sources declare the same filename.
-Both work before login; failures in backend discovery do not block local plugins.
+A local plugin takes precedence for an exact logical filename match. Discovery
+can run before login. A failure in backend discovery leaves local plugins available.
 
 See [Runtime UI plugins](../ui_plugin_runtime.md) for the public API contract,
 package layout, translation ownership, deployment and testing.
@@ -50,67 +52,89 @@ Supported UI slots include:
 - `operation-menu`: renders an entry in the operation menu Plugins section.
 - `send-data`: renders as a Send IOC destination from the event detail view.
 - `event-actions`: renders in the event action area.
+- `event-context-menu`: adds a contextual action for an event.
 - `sigma-upload-mode`: adds an upload mode to the Sigma banner.
 - `dashboard-view`: mounts dashboard-related UI.
-- `ai-assistant-window`: reserved for assistant windows.
+- `ai-assistant-window`: mounts an assistant window.
+- `query-external-parameters`: supplies a parameter panel for a selected
+  external query plugin. See the [API 1.1 and 1.2 contract](../ui_plugin_runtime.md#external-query-parameter-panels).
 
 ## UI Plugins
 
 ### Coconut Example
 
-`coconut.tsx` is an example UI plugin. It shows the minimum pattern: default
-export a button, open a banner, and close the banner from inside the plugin UI.
+The bundled [Coconut manifest](../../gulp-ui/src/plugins/coconut.tsx.json)
+has an empty `type` array, so it has no visible menu entry. The example
+below declares a slot and can be used to verify a new installation.
 
 ## Creating a Custom UI Plugin
 
-Create a component file and a metadata JSON file in `src/plugins`.
+From a checkout of the matching UI version, create these two files. This
+plugin shows the current operation ID from the operation menu. It uses
+the [public host API](../../gulp-ui/src/plugin-api/v1.ts) and an existing
+translation. It needs no Python plugin.
 
-Example files:
-
-```text
-src/plugins/MyPlugin.tsx
-src/plugins/MyPlugin.tsx.json
-```
-
-The component file must default export a React component:
+#### `gulp-ui/src/plugins/acme/OperationId.tsx`
 
 ```tsx
-import { Application } from "@/context/Application.context";
-import { Button } from "@/ui/Button";
+import { Application, Button, Locale, Operation, toast } from "@gulp/ui-plugin-sdk/v1";
 
-export default function MyPlugin() {
-	const { spawnBanner } = Application.use();
+/** Show the ID of the selected operation. */
+export default function OperationId() {
+	const { app } = Application.use();
+	const { t } = Locale.use();
+	const operation = Operation.Entity.selected(app);
+	if (!operation) return null;
 
 	return (
-		<Button
-			icon="Puzzle"
-			variant="secondary"
-			onClick={() => spawnBanner(<div>My plugin UI</div>)}
-		/>
+		<Button variant="secondary" onClick={() => toast.info(operation.id)}>
+			{t("common.id")}
+		</Button>
 	);
 }
 ```
 
-The companion metadata file describes its mounting slots. Its filename determines
-the source to import; `filename` and `path` fields are optional for local plugins.
-No matching server-side JSON or `/ui_plugin_list` entry is required:
+#### `gulp-ui/src/plugins/acme/OperationId.tsx.json`
 
 ```json
 {
-	"display_name": "My Plugin",
-	"plugin": "my_backend_plugin",
+	"display_name": "Operation ID",
+	"plugin": "acme_operation_id",
 	"extension": true,
 	"version": "1.0.0",
-	"desc": "Adds a custom gULP UI action.",
-	"path": ".",
-	"filename": "MyPlugin.tsx",
+	"desc": "Shows the selected operation ID.",
 	"type": ["operation-menu"]
 }
 ```
 
-Use existing UI components from `src/ui`, CSS modules for non-trivial styling,
-and locale JSON files for visible text. Do not hardcode user-facing strings when
-the text belongs in localization.
+The component must be a default export. Append `.json` to the complete source
+filename. The local loader derives `acme/OperationId.tsx` from the companion
+path and ignores any `filename` override. The `plugin` string is metadata.
+A query panel uses a separate `backend_plugin` to match the Python module.
+Use `targets` for slot-specific ordering, for example
+`"targets": [{"slot": "operation-menu", "order": 10}]`.
+
+#### Build and verify
+
+1. In a [configured UI checkout](install.md), run `node_modules/.bin/tsc --noEmit`,
+   `npm run check:locales` and `npm start` from `gulp-ui`. Sign in and open an
+   operation. Select a source and a time range when prompted. Expand the menu
+   and find **Operation ID** under **Plugins**. Click **ID** and verify that the
+   notification shows the current operation ID.
+2. Run `npm run build` and deploy that UI build to include the plugin. The
+   prebuilt public image cannot see edits in your source checkout. Local
+   components are independent of `GET /ui_plugin_list`.
+3. Check what is actually included under `src/plugins` before building.
+   The project's ignore rules can hide new source files from Git. Use
+   `git check-ignore -v src/plugins/acme/OperationId.tsx` and ensure your
+   build checkout contains the component, metadata, styles and translations.
+
+Use the existing UI components and CSS modules. For plugin-specific text, use
+unique keys such as `acme.operation.title` in sibling files named
+`OperationId.locale.<language>.json`. Follow the
+[translation rules](../ui_plugin_runtime.md#translation-ownership).
+The built-in [Graylog panel](../../gulp-ui/src/plugins/graylog/) demonstrates
+a nested plugin with a custom query form and translation catalogs.
 
 ## Send Data Plugin Contract
 

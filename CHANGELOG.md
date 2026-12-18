@@ -2,12 +2,59 @@
 
 Changes since `v2.0.2`.
 
+## Backend and plugins
+
+- Fixed premature raw ingestion completion when the final packet spans
+  multiple batches. Progress stays `ongoing` until the final refresh and
+  statistics update. WebSocket streams finalize each source once, preserve
+  counts across packets and report invalid final packets as failures.
+- Fixed ingestion cancellation across file and external query plugins.
+  Workers discard unsent batches and count in-flight writes once.
+- Fixed an ingestion error that dropped entire events when a mapping used
+  `value_aliases` and the input contained an unmapped field. Values under
+  `gulp.unmapped` stay intact and top-level fields can use aliases by name.
+- Included [Graylog](docs/plugins/query_graylog.md) in the free core release,
+  with stream discovery, external queries, a default mapping and a localized
+  Query External panel. Imports page beyond the search window and deduplicate
+  copies by message ID. The server stores connection settings in a private
+  plugin configuration. See the [upgrade instructions](docs/plugins/query_graylog.md#install-and-configure)
+  for installations with an older copy of the plugin.
+- Omitted shared object payloads from routine server logs and create/update
+  error logs to avoid logging credentials in plugin configurations.
+- Preserved plugin error status codes and request IDs in external query previews.
+
 ## Web UI
 
+- Restored direct page jumps in Table View. Changing page size starts at
+  page 1, and metadata refreshes preserve the active page and cursor when
+  the query is unchanged.
+- Query External now refreshes source document counts after an import and before
+  opening source selection. Canceled imports no longer report success.
+- The Graylog panel supports stream selection, fixed time ranges, mapping
+  selection and query history scoped to the server, user and operation.
+- Matched mappings to both `.py` and `.pyc` plugin names and restored additional
+  mapping file and ID pairs when reopening advanced parameters.
+- Added the `query-external-parameters` UI plugin slot in host API 1.1. A panel
+  can target a backend plugin by name, with the generic parameter editor as a
+  fallback. External query plugins can opt into a total limit field through
+  their metadata. UI API 1.2 adds a shared query editor, controlled text and
+  notifications for successful previews and completed imports.
+- The UI now discovers and checks plugin translations in subdirectories.
+  The built-in Graylog panel includes translations for all 18 UI languages.
 - Fixed Dashboard source deselection and kept its selection local after opening.
-  Dashboard and Apply Filters now publish cached/source fields progressively,
-  reuse IndexedDB across detached windows, coordinate missing-field requests, and
-  recover pending mappings without caching empty responses.
+- Dashboard and Apply Filters now show [source fields](docs/webui/source-fields.md)
+  as they become available, with progress and a retry action for unavailable
+  sources. Detached windows share the IndexedDB cache and coordinate requests
+  for missing fields. Pending mappings no longer leave empty results in the
+  cache. Ingestion invalidates affected entries across open windows.
+
+## Plugin development
+
+- Updated the [Python plugin and mapping guide](docs/plugins_and_mapping.md)
+  and [custom UI plugin guide](docs/webui/plugins.md) with examples for the
+  current loader, ingestion lifecycle and UI API. Updated file parser examples,
+  [bridge callbacks](docs/plugins/bridge_manager.md#building-a-bridge) and
+  [runtime UI package installation](docs/ui_plugin_runtime.md).
 
 # v2.0.2
 

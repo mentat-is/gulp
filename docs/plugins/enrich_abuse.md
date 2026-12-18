@@ -2,7 +2,7 @@
 
 ## Overview ✅
 
-The `enrich_abuse` plugin queries the abuse.ch (URLhaus) API to enrich documents containing URLs or file hashes with information about whether they are known to be malicious or have been reported to abuse.ch.
+The [enrich_abuse plugin](../../src/gulp/plugins/enrich_abuse.py) queries URLhaus for URLs and file hashes in selected document fields.
 
 This plugin supports:
 - URL lookups against the URLhaus database
@@ -20,25 +20,26 @@ further information at:
 
 ## Parameters ⚙️
 
-The plugin exposes custom parameters in `custom_parameters`:
+Set these options in `plugin_params.custom_parameters`.
 
 - `query_type` (str) — `url` or `hash`. Default: `url`. Determines whether the plugin queries URLhaus by URL or by hash.
 - `hash_type` (str or None) — `md5`, `sha256`, or `None` to autodetect by hash length. Only used when `query_type` is `hash`. Default: `None`.
 - `auth_key` (str, optional) — abuse.ch auth key. If not supplied as a plugin parameter the plugin will check the GULP config for `enrich_abuse.auth_key`. If missing, the plugin raises an exception.
 
-Example plugin parameters:
+When the server holds the key, use this value for `custom_parameters`.
 
 ```json
 {
-  "query_type": "url",
-  "auth_key": "<YOUR_ABUSECH_AUTH_KEY>"
+  "query_type": "url"
 }
 ```
 
-or, if you prefer to pass the api key in the GULP configuration, just create the following key:
+Merge the following entry into the server's `gulp_cfg.json`. Keep the actual key out of source control.
 
 ```json
-"enrich_abuse": {
-  "auth_key": "<YOUR_ABUSECH_AUTH_KEY>"
+{
+  "enrich_abuse": {
+    "auth_key": "<YOUR_ABUSECH_AUTH_KEY>"
+  }
 }
 ```
