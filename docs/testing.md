@@ -37,6 +37,24 @@ convenient:
 ./test_scripts/run_tests.sh tests/integration/test_queries.py
 ~~~
 
+## Ingestion cancellation
+
+Run the following checks on a test backend. For the two Graylog cases,
+follow the [disposable operation instructions](plugins/query_graylog.md#verification)
+before running pytest. They temporarily change the connection on that backend.
+
+~~~bash
+.venv/bin/python -m pytest -v tests/unit/test_ingestion_cancel_batches.py
+.venv/bin/python -m pytest -v tests/integration/test_ingestion_cancellation.py
+~~~
+
+The JSON, regex and WinEVTX cases cancel after the first observed batch
+and compare final request statistics with OpenSearch. The Graylog cases
+pause the second search and check the exact IDs left by both single-document
+and buffered writes. For the paid million-row comparisons, set the test
+server's `token_admin_ttl` long enough to cover both sequential imports and
+cleanup.
+
 ## Concurrent multi-user scenario
 
 `test_concurrent_multi_user_scenario.py` is the core high-concurrency scenario.

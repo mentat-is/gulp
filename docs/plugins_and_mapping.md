@@ -11,6 +11,7 @@
   - [plugin internals](#plugin-internals)
     - [multiprocessing and concurrency](#multiprocessing-and-concurrency)
     - [ingestion plugins](#ingestion-plugins)
+      - [canceling an import](#canceling-an-import)
       - [chunk ingestion callbacks](#chunk-ingestion-callbacks)
       - [file storage](#file-storage)
     - [enrichment plugins](#enrichment-plugins)
@@ -263,14 +264,34 @@ sequenceDiagram
         Plugin->>Base: process_record()
         Base->>Base: Buffer records
         opt When buffer full
-            Base->>Base: flush_buffer_and_send_to_ws()
-            Base-->>Engine: Stream to websocket
-            Base-->>Engine: Ingest to OpenSearch
+            Base->>Base: Check the current request status
+            alt Canceled
+                Base->>Base: Discard unsent documents and stop
+            else Active
+                Base-->>Engine: Ingest to OpenSearch
+                Base-->>Engine: Stream accepted documents to the websocket
+            end
         end
     end
 
     Base-->>Engine: Send completion status
 ~~~
+
+#### canceling an import
+
+`PATCH /request_cancel` acknowledges cancellation before a worker necessarily
+stops. The shared ingestion path checks the current PostgreSQL status once per
+nonempty batch, after pre-ingest listeners and before submitting the bulk to
+OpenSearch. The check reads the status column directly because a worker may
+retain a request object across commits. It adds no per-record database calls.
+
+On cancellation, unsent documents are discarded, including any partial final
+batch. A bulk already in flight can finish. Accepted documents remain indexed
+and contribute to `records_ingested` once. The normal stats update also detects
+cancellation during a bulk, so the worker can stop without another lookup.
+For a running single-source file import, wait for `source_processed` to reach
+one before comparing final counters and indexed documents. The cancellation
+response and `time_finished` alone can precede this update.
 
 #### chunk ingestion callbacks
 

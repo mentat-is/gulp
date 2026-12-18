@@ -29,7 +29,7 @@ import muty.time
 from fastapi.websockets import WebSocketDisconnect
 from muty.log import MutyLogger
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import ARRAY, BIGINT, Boolean, ForeignKey, Index, Integer, String
+from sqlalchemy import ARRAY, BIGINT, Boolean, ForeignKey, Index, Integer, String, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.ext.mutable import MutableDict, MutableList
@@ -385,10 +385,12 @@ class GulpRequestStats(GulpCollabBase, type=COLLABTYPE_REQUEST_STATS):
         Returns:
             bool: True if the request is canceled, False otherwise
         """
-        stats: GulpRequestStats = await GulpRequestStats.get_by_id(
-            sess, req_id, throw_if_not_found=False
+        # Workers retain the mapped stats object across commits. Read the column
+        # directly so a cancellation committed by the API is visible immediately.
+        status = await sess.scalar(
+            select(GulpRequestStats.status).where(GulpRequestStats.id == req_id)
         )
-        if stats and stats.status == GulpRequestStatus.CANCELED.value:
+        if status == GulpRequestStatus.CANCELED.value:
             MutyLogger.get_instance().warning("request %s is canceled!", req_id)
             return True
         return False

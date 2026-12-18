@@ -97,10 +97,10 @@ Each distinct message counts even if its mapping fails. Graylog's raw hit count
 can include index copies. The GULP preview banner counts the returned documents.
 Separate imports are independent.
 
-**Cancellation caveat.** An import can continue writing after gULP reports
-`canceled`. The request counter can differ from the indexed documents.
-Check the operation's message IDs before repeating a canceled import.
-See the [cancellation analysis](query_graylog_development_plan.md#graylog-cancellation).
+**Cancellation.** When canceled during a search, the worker discards the
+returned page and any unsent documents. Writes already in flight may finish.
+Previously indexed messages remain in the operation. See
+[canceling an import](../plugins_and_mapping.md#canceling-an-import).
 
 Import uses fixed absolute dates and paginates by `gl2_message_id` with offset zero. This requires sortable native message IDs in both modes. If a match lacks a valid cursor or Graylog returns a partial or failed response, GULP reports failure. Earlier records may already be indexed. `q_options.limit` controls the page size, and `total_limit` optionally caps the number of Graylog messages examined. The initial maximum ID bounds the run, but searches over a changing Graylog index do not provide snapshot isolation.
 
@@ -116,6 +116,7 @@ interface and restore it after each test. Run them separately from live queries.
 ```sh
 .venv/bin/python -m pytest -v tests/unit/test_query_graylog_plugin.py
 .venv/bin/python -m pytest -v tests/integration/test_query_graylog.py
+.venv/bin/python -m pytest -v tests/integration/test_ingestion_cancellation.py -k graylog
 cd gulp-ui
 npm run check:locales
 CI=true npm test -- --runInBand --runTestsByPath \

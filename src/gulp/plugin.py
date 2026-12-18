@@ -741,6 +741,8 @@ class GulpPluginBase(ABC):
             # disable refresh for raw ingestion, unless it is the last chunk
             wait_for_refresh = self._last_raw_chunk
 
+        if self._req_canceled:
+            self._docs_buffer = []
         if not self._docs_buffer:
             if wait_for_refresh:
                 await GulpOpenSearch.get_instance().index_refresh(self._index)
@@ -799,6 +801,18 @@ class GulpPluginBase(ABC):
             except Exception:
                 self._chunk_pre_ingest_failed = True
                 raise
+
+        # Check once per batch, after any pre-ingest listener and before handing
+        # documents to OpenSearch. Release only a transaction we opened here.
+        owns_transaction = not self._sess.in_transaction()
+        self._req_canceled = await GulpRequestStats.is_canceled(self._sess, self._req_id)
+        if owns_transaction:
+            await self._sess.commit()
+        if self._req_canceled:
+            self._docs_buffer = []
+            if wait_for_refresh:
+                await el.index_refresh(self._index)
+            return 0, 0, 0
 
         # perform ingestion, ingested_docs may be different from self._docs_buffer in the end due to skipped documents
         skipped, ingested_docs, failed = await el.bulk_ingest(
@@ -886,14 +900,6 @@ class GulpPluginBase(ABC):
                     d=payload.model_dump(exclude_none=True),
                     private=False,
                 )
-
-        # check if the request is canceled
-        canceled: bool = await GulpRequestStats.is_canceled(self._sess, self._req_id)
-        if canceled:
-            self._req_canceled = True
-            MutyLogger.get_instance().warning(
-                "_process_docs_chunk: request %s canceled!", self._req_id
-            )
 
         # MutyLogger.get_instance().debug("returning %d ingested, %d skipped, %d failed",l, skipped, failed)
         ingested: int = len(ingested_docs)
@@ -2360,6 +2366,24 @@ class GulpPluginBase(ABC):
         if self._req_canceled:
             raise RequestCanceledError(f"request {self._req_id} canceled!")
 
+        # A cancellation may race an in-flight bulk. Account for the accepted
+        # documents once, then use the status refreshed by the normal stats update.
+        self._docs_buffer = []
+        stats = await self._stats.update_ingestion_stats(
+            self._sess,
+            user_id=self._user_id,
+            ws_id=self._ws_id,
+            records_ingested=ingested,
+            records_skipped=skipped,
+            records_processed=self._records_processed_per_chunk,
+            records_failed=self._records_failed_per_chunk,
+        )
+        self._records_processed_per_chunk = 0
+        self._records_failed_per_chunk = 0
+        if stats["status"] == GulpRequestStatus.CANCELED:
+            self._req_canceled = True
+            raise RequestCanceledError(f"request {self._req_id} canceled!")
+
         # check failure thresholds
         failure_threshold = GulpConfig.get_instance().ingestion_evt_failure_threshold()
         if (
@@ -2375,21 +2399,6 @@ class GulpPluginBase(ABC):
                 f"tot_failed={self._records_failed_total}, threshold={failure_threshold}), "
                 f"canceling source..."
             )
-
-        # update stats
-        await self._stats.update_ingestion_stats(
-            self._sess,
-            user_id=self._user_id,
-            ws_id=self._ws_id,
-            records_ingested=ingested,
-            records_skipped=skipped,
-            records_processed=self._records_processed_per_chunk,
-            records_failed=self._records_failed_per_chunk,
-        )
-        # reset buffers and counters
-        self._docs_buffer = []
-        self._records_processed_per_chunk = 0
-        self._records_failed_per_chunk = 0
 
     async def process_record(
         self,
@@ -2909,7 +2918,7 @@ class GulpPluginBase(ABC):
         errors: list[str] = []
         status: GulpRequestStatus = None
         if ex:
-            if isinstance(ex, SourceCanceledError):
+            if isinstance(ex, (RequestCanceledError, SourceCanceledError)):
                 # also SourceCanceled counts as request canceled
                 self._req_canceled = True
             else:
