@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "Minden elérhető adatfolyam",
+    "graylog.clearHistory": "Előzmények törlése",
+    "graylog.clearStreams": "Kijelölés törlése",
+    "graylog.custom": "Egyéni időtartomány",
+    "graylog.discoveryFailed": "Nem sikerült betölteni az adatfolyamokat a Graylogból.",
+    "graylog.emptyHistory": "Nincsenek legutóbbi lekérdezések",
+    "graylog.findStream": "Adatfolyamok keresése cím alapján",
+    "graylog.from": "Kezdet",
+    "graylog.history": "Előzmények",
+    "graylog.historyUnavailable": "A helyi előzmények nem érhetők el",
+    "graylog.invalidDates": "A kezdő dátumnak meg kell előznie a záró dátumot.",
+    "graylog.last15m": "Utolsó 15 perc",
+    "graylog.lastDay": "Utolsó 24 óra",
+    "graylog.lastHour": "Utolsó óra",
+    "graylog.lastWeek": "Utolsó 7 nap",
+    "graylog.mappingFile": "Leképezési fájl",
+    "graylog.mappingId": "Leképezés azonosítója",
+    "graylog.next": "Következő oldal",
+    "graylog.noStreams": "Nincs találat az adatfolyamok között.",
+    "graylog.paused": "Szüneteltetve",
+    "graylog.previous": "Előző oldal",
+    "graylog.queryHint": "Használja a Graylog szintaxisát, vagy az összes üzenethez írjon be egy * jelet.",
+    "graylog.refreshRange": "Időtartomány frissítése",
+    "graylog.retry": "Újra",
+    "graylog.search": "Adatfolyamok keresése",
+    "graylog.selectMapping": "Leképezés kiválasztása",
+    "graylog.stream": "Adatfolyamok",
+    "graylog.timeRange": "Időtartomány",
+    "graylog.to": "Vége"
+  }
+}

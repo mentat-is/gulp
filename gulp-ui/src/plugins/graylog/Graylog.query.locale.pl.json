@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "Wszystkie dostępne strumienie",
+    "graylog.clearHistory": "Wyczyść historię",
+    "graylog.clearStreams": "Wyczyść zaznaczenie",
+    "graylog.custom": "Niestandardowy zakres",
+    "graylog.discoveryFailed": "Nie udało się wczytać strumieni z Graylog.",
+    "graylog.emptyHistory": "Brak ostatnich zapytań",
+    "graylog.findStream": "Szukaj strumieni według tytułu",
+    "graylog.from": "Od",
+    "graylog.history": "Historia",
+    "graylog.historyUnavailable": "Lokalna historia jest niedostępna",
+    "graylog.invalidDates": "Data początkowa musi być wcześniejsza niż data końcowa.",
+    "graylog.last15m": "Ostatnie 15 minut",
+    "graylog.lastDay": "Ostatnie 24 godziny",
+    "graylog.lastHour": "Ostatnia godzina",
+    "graylog.lastWeek": "Ostatnie 7 dni",
+    "graylog.mappingFile": "Plik mapowania",
+    "graylog.mappingId": "ID mapowania",
+    "graylog.next": "Następna strona",
+    "graylog.noStreams": "Nie znaleziono strumieni.",
+    "graylog.paused": "Wstrzymano",
+    "graylog.previous": "Poprzednia strona",
+    "graylog.queryHint": "Użyj składni Graylog lub wpisz *, aby pobrać wszystkie wiadomości.",
+    "graylog.refreshRange": "Odśwież zakres",
+    "graylog.retry": "Spróbuj ponownie",
+    "graylog.search": "Szukaj strumieni",
+    "graylog.selectMapping": "Wybierz mapowanie",
+    "graylog.stream": "Strumienie",
+    "graylog.timeRange": "Zakres czasu",
+    "graylog.to": "Do"
+  }
+}

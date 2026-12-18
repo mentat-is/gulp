@@ -94,9 +94,13 @@ Along side the specific ones we also provide some generic "base" plugins which c
 ### external
 
 - `elasticsearch` to **query and ingest** from an external source based on `Elasticsearch` or `Opensearch` (i.e. Wazuh)
+- [`query_graylog`](plugins/query_graylog.md) to preview and import messages
+  from all accessible Graylog streams or a selection.
 
 ### extension
 
+- [`graylog_connection`](plugins/query_graylog.md) registers stream discovery
+  and initializes the private Graylog connection settings.
 - use [`example_extension`](../src/gulp/plugins/example/example_extension.py) plugin as a base.
 
 ### enrichment

@@ -33,12 +33,6 @@ import { cn } from "@/ui/utils";
 import s from "./styles/AdvancedPluginParams.module.css";
 import { Locale } from "@/locales";
 
-/**
- * AdvancedPluginParams component provides a comprehensive UI for configuring
- * complex plugin ingestion and query parameters beyond basic settings.
- * It manages state for global overrides, mapping configurations, sigma mappings,
- * and custom parameters, providing a unified modal interface.
- */
 interface AdvancedPluginParamsProps {
 	pluginParams: Record<string, any>;
 	updatePluginParams: (params: Record<string, any>) => void;
@@ -196,11 +190,10 @@ export function AdvancedPluginParams({
 			}
 			setMappingId(initMappingId);
 
-			setAdditionalMappingFiles(
-				pluginParams?.additional_mapping_files ||
-					mappingParams.additional_mapping_files ||
-					"",
-			);
+			const additionalFiles = pluginParams?.additional_mapping_files || mappingParams.additional_mapping_files;
+			setAdditionalMappingFiles(Array.isArray(additionalFiles)
+				? additionalFiles.map((pair: string[]) => pair.join("/")).join(", ")
+				: additionalFiles || "");
 
 			const parseMappings = (obj: Record<string, any> = {}): MappingData[] => {
 				return Object.entries(obj).map(

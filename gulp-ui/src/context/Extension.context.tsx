@@ -37,7 +37,11 @@ const stylesheets = new Map<string, { ready: Promise<void>; link: HTMLLinkElemen
 const __component = Symbol("__extension_component");
 
 /** Isolates render failures so one custom component cannot replace the host UI. */
-class PluginBoundary extends React.Component<{ children: ReactNode }, { failed: boolean }> {
+class PluginBoundary extends React.Component<{
+	children: ReactNode;
+	fallback?: ReactNode;
+	onError?: () => void;
+}, { failed: boolean }> {
 	state = { failed: false };
 
 	/** Suppresses only the component tree that failed to render. */
@@ -48,11 +52,11 @@ class PluginBoundary extends React.Component<{ children: ReactNode }, { failed: 
 	/** Reports the failed plugin without escalating it to the global app boundary. */
 	componentDidCatch(error: Error): void {
 		console.error("UI plugin render:", error);
+		this.props.onError?.();
 	}
 
-	/** Returns healthy plugin content, or an empty slot after a render error. */
 	render(): ReactNode {
-		return this.state.failed ? null : this.props.children;
+		return this.state.failed ? this.props.fallback ?? null : this.props.children;
 	}
 }
 
@@ -285,6 +289,7 @@ export namespace Extension {
 		SigmaUploadMode: "sigma-upload-mode",
 		AIAssistantWindow: "ai-assistant-window",
 		DashboardView: "dashboard-view",
+		QueryExternalParameters: "query-external-parameters",
 	} as const;
 
 	export interface MountTarget {
@@ -304,6 +309,8 @@ export namespace Extension {
 		desc: string;
 		path?: string;
 		filename: string;
+		backend_plugin?: string;
+		renders_query_field?: boolean;
 		type?: Type | Type[];
 		targets?: MountTarget[];
 	}
@@ -419,6 +426,16 @@ export namespace Extension {
 		return extension.targets.some((target) => target.slot === slot);
 	}
 
+	/** Resolve a query form by backend plugin name, independent of Python packaging. */
+	export function getQueryExternalParameters(
+		extensions: Record<string, Interface>,
+		backendFilename: string,
+	): Interface | undefined {
+		const name = backendFilename.replace(/\.pyc?$/, "");
+		return getBySlot(extensions, Slot.QueryExternalParameters)
+			.find((extension) => extension.backend_plugin === name);
+	}
+
 	/**
 	 * Returns all extensions that target a specific UI slot.
 	 *
@@ -480,21 +497,18 @@ export namespace Extension {
 			className?: string;
 			name: string;
 			props?: ComponentProps;
+			fallback?: ReactNode;
+			onError?: () => void;
 		}
 	}
 
-	/**
-	 * Renders a loaded extension component by filename.
-	 *
-	 * @param props - Component filename, optional host wrapper class, and optional props for the mounted plugin.
-	 * @returns The plugin component, or null when unavailable.
-	 */
-	export function Component({ className, name, props }: Extension.Component.Props) {
+	/** Render a registered component, with an optional fallback for unavailable or failed components. */
+	export function Component({ className, name, props, fallback, onError }: Extension.Component.Props) {
 		const { extensions } = Extension.use();
 		const extension = extensions[name];
 		if (!extension) {
 			console.warn(`Extenstion ${name} not found in plugin list. Skipping...`);
-			return null;
+			return fallback ?? null;
 		}
 
 		const Component = extension[__component];
@@ -502,10 +516,12 @@ export namespace Extension {
 			console.error(
 				`Extenstion ${name} was found in plugin list, but there is no component. Skipping...`,
 			);
-			return null;
+			return fallback ?? null;
 		}
 
-		const element = <PluginBoundary><Component {...props} /></PluginBoundary>;
+		const element = <PluginBoundary fallback={fallback} onError={onError}>
+			<Component {...props} />
+		</PluginBoundary>;
 
 		if (!className) {
 			return element;

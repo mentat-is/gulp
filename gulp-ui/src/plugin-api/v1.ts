@@ -1,5 +1,6 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { LocaleTables } from "@/locales/core";
+import type { CustomParameters } from "@/components/CustomParameters";
 
 /**
  * Public plugin contract: re-export the actual UI implementations.
@@ -96,4 +97,25 @@ export interface UiPluginRuntimeMetadata {
 	css_url?: string;
 }
 
-export const UI_PLUGIN_API_VERSION: UiPluginApiVersion = { major: 1, minor: 0 };
+/** Called after a successful preview or completed import, using the submitted text. */
+export type QueryExternalSuccessHandler = (query: string, mode: "preview" | "run") => void | Promise<void>;
+
+/** Host-controlled fields exposed to a query-external parameter component. */
+export interface QueryExternalParameterProps {
+	operationId: string;
+	queryText: string;
+	onQueryTextChange: (text: string) => void;
+	/** Render this field once when the manifest opts into renders_query_field. */
+	queryField?: ReactNode;
+	registerQuerySuccessHandler: (handler: QueryExternalSuccessHandler) => () => void;
+	customParameters: CustomParameters.ValueMap;
+	onCustomParametersChange: (values: CustomParameters.ValueMap) => void;
+	mappingFile?: string;
+	mappingId?: string;
+	hasInlineMapping: boolean;
+	mappingFiles: readonly { name: string; mappings: readonly string[] }[];
+	onMappingChange: (file: string, id: string) => void;
+	onValidityChange: (valid: boolean) => void;
+}
+
+export const UI_PLUGIN_API_VERSION: UiPluginApiVersion = { major: 1, minor: 2 };

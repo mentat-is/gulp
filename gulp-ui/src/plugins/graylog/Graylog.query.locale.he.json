@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "כל הזרמים הנגישים",
+    "graylog.clearHistory": "ניקוי ההיסטוריה",
+    "graylog.clearStreams": "ניקוי הבחירה",
+    "graylog.custom": "טווח מותאם אישית",
+    "graylog.discoveryFailed": "לא ניתן לטעון זרמים מ־Graylog.",
+    "graylog.emptyHistory": "אין שאילתות אחרונות",
+    "graylog.findStream": "חיפוש זרמים לפי כותרת",
+    "graylog.from": "מ־",
+    "graylog.history": "היסטוריה",
+    "graylog.historyUnavailable": "ההיסטוריה המקומית אינה זמינה",
+    "graylog.invalidDates": "יש להזין תאריך התחלה שקודם לתאריך הסיום.",
+    "graylog.last15m": "15 הדקות האחרונות",
+    "graylog.lastDay": "24 השעות האחרונות",
+    "graylog.lastHour": "השעה האחרונה",
+    "graylog.lastWeek": "7 הימים האחרונים",
+    "graylog.mappingFile": "קובץ מיפוי",
+    "graylog.mappingId": "מזהה מיפוי",
+    "graylog.next": "העמוד הבא",
+    "graylog.noStreams": "לא נמצאו זרמים.",
+    "graylog.paused": "מושהה",
+    "graylog.previous": "העמוד הקודם",
+    "graylog.queryHint": "אפשר להשתמש בתחביר של Graylog או ב־* לכל ההודעות.",
+    "graylog.refreshRange": "רענון הטווח",
+    "graylog.retry": "ניסיון חוזר",
+    "graylog.search": "חיפוש זרמים",
+    "graylog.selectMapping": "בחירת מיפוי",
+    "graylog.stream": "זרמים",
+    "graylog.timeRange": "טווח זמן",
+    "graylog.to": "עד"
+  }
+}

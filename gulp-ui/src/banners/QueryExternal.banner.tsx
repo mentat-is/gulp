@@ -2,16 +2,13 @@ import { GulpDataset } from "@/class/Info";
 import { Application } from "@/context/Application.context";
 import { Banner as UIBanner } from "@/ui/Banner";
 import { Select } from "@/ui/Select";
-import { Switch } from "@/ui/Switch";
 import { Icon } from "@/ui/Icon";
-import { ChangeEvent, Dispatch, SetStateAction, useEffect, useMemo, useState } from "react";
+import { Dispatch, SetStateAction, useCallback, useContext, useId, useRef, useState } from "react";
 import s from "./styles/QueryExternalBanner.module.css";
 import { Label } from "@/ui/Label";
 import { Input } from "@/ui/Input";
-import { cn } from "@/ui/utils";
 import { Preview } from "./Preview.banner";
 import { SelectFiles } from "./SelectFiles.banner";
-import { Skeleton } from "@/ui/Skeleton";
 import { Button } from "@/ui/Button";
 import { Stack } from "@/ui/Stack";
 import { Textarea } from "@/ui/Textarea";
@@ -19,25 +16,70 @@ import { toast } from "sonner";
 import { AdvancedPluginParams } from "@/components/AdvancedPluginParams";
 import { Locale } from "@/locales";
 import { CustomParameters } from "@/components/CustomParameters";
+import { Extension } from "@/context/Extension.context";
+import { Mapping } from "@/entities/Mapping";
+import type { QueryExternalParameterProps, QueryExternalSuccessHandler } from "@/plugin-api/v1";
+
+type PluginParams = Record<string, unknown> & {
+	mapping_parameters?: {
+		mapping_file?: string;
+		mapping_id?: string;
+		mappings?: unknown;
+		[key: string]: unknown;
+	};
+};
+
+type AdvancedParams = PluginParams & {
+	method?: string;
+	mapping?: string;
+	custom_parameters?: CustomParameters.ValueMap;
+};
+
+/** Convert fields emitted by the shared advanced editor to the external query schema. */
+function externalPluginParams(params: AdvancedParams): PluginParams {
+	const { method, mapping, mappings, additional_mapping_files, additional_mappings,
+		offset, sigma_mappings, ...body } = params;
+	if (typeof offset === "number") body.timestamp_offset_msec = offset;
+	const additionalFiles = typeof additional_mapping_files === "string"
+		? additional_mapping_files.split(",").map((pair) => pair.trim().split("/").map((item) => item.trim()))
+			.filter((pair) => pair.length === 2 && pair.every(Boolean))
+		: additional_mapping_files;
+	if (method || mapping || mappings || additionalFiles || additional_mappings || sigma_mappings) {
+		body.mapping_parameters = {
+			...body.mapping_parameters,
+			mapping_file: method, mapping_id: mapping, mappings,
+			additional_mapping_files: additionalFiles, additional_mappings, sigma_mappings,
+		};
+	}
+	return body;
+}
+
+/** Build custom fields from the selected backend plugin's defaults. */
+function pluginDefaults(plugin?: GulpDataset.PluginList.Interface): CustomParameters.ValueMap {
+	return Object.fromEntries((plugin?.custom_parameters ?? []).map(
+		(parameter) => [parameter.name, parameter.default_value ?? null],
+	));
+}
+
+function formatQueryOptions(options: Record<string, unknown>): string {
+	return Object.keys(options).length ? JSON.stringify(options, null, 2) : "";
+}
 
 export namespace QueryExternal {
-	export const PluginSelection = ({
+	const PluginSelection = ({
 		options,
 		selectedOption,
 		onSelect,
 	}: {
-		options: GulpDataset.PluginList.Interface[] | null;
+		options: GulpDataset.PluginList.Interface[];
 		selectedOption: GulpDataset.PluginList.Interface | null;
 		onSelect: (name: string) => void;
 	}) => {
 		const { t } = Locale.use();
-		if (!options) return <Skeleton />;
-
 		return (
 			<Select.Root
 				value={selectedOption?.filename}
 				onValueChange={onSelect}
-				disabled={!options}
 			>
 				<Select.Trigger>
 					<Icon name="Puzzle" />
@@ -86,137 +128,212 @@ export namespace QueryExternal {
 	export namespace Banner {
 		export interface Props extends UIBanner.Props {
 			preselectedOption?: GulpDataset.PluginList.Interface;
-			preparams?: Record<string, any>;
-			preQ?: any;
-			preQOptions?: Record<string, any>;
+			preparams?: CustomParameters.ValueMap;
+			prePluginParams?: PluginParams;
+			preQ?: unknown;
+			preQOptions?: Record<string, unknown>;
 		}
 	}
 
+	/** Render the external query form with an optional plugin-owned parameter panel. */
 	export const Banner = ({
 		preselectedOption,
 		preparams,
+		prePluginParams,
 		preQ,
 		preQOptions,
 		...props
 	}: QueryExternal.Banner.Props) => {
-		const { Info, spawnBanner, destroyBanner, app } = Application.use();
+		const { Info, spawnBanner, app } = Application.use();
+		const extensionContext = useContext(Extension.Context);
 		const { t } = Locale.use();
-		const [options, setOptions] = useState<
-			GulpDataset.PluginList.Interface[] | null
-		>(app.target.plugins.filter((i) => i.type.includes("external")));
+		const options = app.target.plugins.filter((plugin) => plugin.type.includes("external"));
 		const [selectedOption, setSelectedOption] = useState(
 			preselectedOption ?? null,
 		);
 		const [loading, setLoading] = useState<number>(0);
-		const [params, setParams] = useState(preparams ?? {});
-		const [q, setQ] = useState<string>(
-			preQ ? JSON.stringify(preQ, null, 2) : "",
-		);
-		const [qOptions, setQOptions] = useState(preQOptions ?? {});
-		const [qText, setQText] = useState(
-			preQ ? JSON.stringify(preQ, null, 2) : "",
-		);
-		const [qOptionsText, setQOptionsText] = useState(
-			preQOptions && Object.keys(preQOptions).length > 0
-				? JSON.stringify(preQOptions, null, 2)
+		const [params, setParams] = useState<CustomParameters.ValueMap>(() => preparams ?? pluginDefaults(preselectedOption));
+		const initialLimitOnly = preselectedOption?.data?.query_options_mode === "total_limit";
+		const [qOptions, setQOptions] = useState(() => initialLimitOnly ? {} : preQOptions ?? {});
+		const [totalLimitText, setTotalLimitText] = useState(() =>
+			initialLimitOnly && typeof preQOptions?.total_limit === "number"
+				? String(preQOptions.total_limit)
 				: "",
 		);
+		const limitHintId = useId();
+		const [qText, setQText] = useState(
+			typeof preQ === "string" ? preQ : preQ ? JSON.stringify(preQ, null, 2) : "",
+		);
+		const [qOptionsText, setQOptionsText] = useState(() => formatQueryOptions(qOptions));
 		const [showAdvanced, setShowAdvanced] = useState(false);
-		const [pluginParams, setPluginParams] = useState<Record<string, any>>({
-			custom_parameters: preparams ?? {},
-		});
+		const [pluginParams, setPluginParams] = useState<PluginParams>(prePluginParams ?? {});
 
-		useEffect(() => {
-			setPluginParams((prev) => ({
-				...prev,
-				custom_parameters: params,
-			}));
-		}, [params]);
+		const [failedPanel, setFailedPanel] = useState<string>();
+		const [readyPanel, setReadyPanel] = useState<string>();
+		const operationId = app.target.operations.find((operation) => operation.selected)?.id;
+		const panel = selectedOption && operationId && extensionContext
+			? Extension.getQueryExternalParameters(extensionContext.extensions, selectedOption.filename)
+			: undefined;
+		const panelKey = panel && operationId ? `${panel.filename}:${operationId}` : undefined;
+		const activePanel = panelKey && panelKey !== failedPanel ? panel : undefined;
+		const mapping = pluginParams.mapping_parameters ?? {};
+		const limitOnly = selectedOption?.data?.query_options_mode === "total_limit";
+		const limitText = totalLimitText.trim();
+		const totalLimit = limitText === "" ? undefined : Number(limitText);
+		const validLimit = totalLimit === undefined || (/^\d+$/.test(limitText) && Number.isSafeInteger(totalLimit));
+		const query = qText.trim();
+		const showQuery = Boolean(activePanel) || limitOnly;
+		const queryReady = Boolean(
+			selectedOption && !loading && (!showQuery || query)
+			&& (!limitOnly || validLimit) && (!activePanel || readyPanel === panelKey),
+		);
 
-		useEffect(() => {
-			setOptions(app.target.plugins.filter((i) => i.type.includes("external")));
-		}, [app.target.plugins]);
+		const reportValidity = useCallback((valid: boolean) => {
+			setReadyPanel(valid ? panelKey : undefined);
+		}, [panelKey]);
 
+		const changeMapping = useCallback((file: string, id: string) => {
+			setPluginParams((previous) => {
+				const { mappings: _inlineMapping, ...otherMappings } = previous.mapping_parameters ?? {};
+				return { ...previous, mapping_parameters: { ...otherMappings, mapping_file: file, mapping_id: id } };
+			});
+		}, []);
+
+		const queryField = (
+			<Stack dir="column" gap={8} ai="stretch">
+				<Label htmlFor="external-query-text" value={t("queryExternal.queryJson")} />
+				<Textarea
+					id="external-query-text"
+					value={qText}
+					onChange={(event) => setQText(event.target.value)}
+					className={s.jsonInput}
+				/>
+			</Stack>
+		);
+		const successHandler = useRef<QueryExternalSuccessHandler | undefined>(undefined);
+		/** Register one completion listener and return cleanup for the panel's effect. */
+		const registerQuerySuccessHandler = useCallback((handler: QueryExternalSuccessHandler) => {
+			successHandler.current = handler;
+			return () => {
+				if (successHandler.current === handler) successHandler.current = undefined;
+			};
+		}, []);
+		const panelProps: QueryExternalParameterProps | undefined = activePanel && operationId ? {
+			operationId,
+			queryText: qText,
+			onQueryTextChange: setQText,
+			queryField: activePanel.renders_query_field ? queryField : undefined,
+			registerQuerySuccessHandler,
+			customParameters: params,
+			onCustomParametersChange: setParams,
+			mappingFile: mapping.mapping_file,
+			mappingId: mapping.mapping_id,
+			hasInlineMapping: Boolean(mapping.mappings),
+			mappingFiles: Mapping.Entity.files(app, selectedOption?.filename),
+			onMappingChange: changeMapping,
+			onValidityChange: reportValidity,
+		} : undefined;
+
+		/**
+		 * Submit the query and refresh source counts after a successful import.
+		 * @param preview Display matching documents without importing them.
+		 * @returns Resolves after opening the result banner or reporting a failure.
+		 */
 		const handleQuery = async (preview = false) => {
-			if (!selectedOption) return;
+			if (!queryReady || !selectedOption) return;
+			const requestOptions = limitOnly
+				? (totalLimit === undefined ? {} : { total_limit: totalLimit })
+				: qOptions;
+			const onSuccess = activePanel && successHandler.current;
 			setLoading(preview ? 2 : 1);
-			Info.query_external(
-				selectedOption.filename,
-				pluginParams,
-				preview,
-				q,
-				qOptions,
-			)
-				.then((result) => {
-					if (result) {
-						spawnBanner(
-							<Preview.Banner
-								total={result.total_hits || result.docs.length}
-								fixed
-								values={result.docs}
-								back={() =>
-									spawnBanner(
-										<QueryExternal.Banner
-											preparams={params}
-											preselectedOption={selectedOption}
-											preQ={q}
-											preQOptions={qOptions}
-											{...props}
-										/>,
-									)
-								}
-							/>,
-						);
-						return;
-					}
+			try {
+				const result = await Info.query_external(
+					selectedOption.filename,
+					{ ...pluginParams, custom_parameters: params },
+					preview,
+					query,
+					requestOptions,
+				);
+				if (onSuccess && onSuccess === successHandler.current) {
+					// A panel's optional side effects must never change the request outcome.
+					void Promise.resolve().then(() => onSuccess(query, preview ? "preview" : "run"))
+						.catch(() => console.warn("External query completion handler failed"));
+				}
+				if (result) {
+					spawnBanner(
+						<Preview.Banner
+							total={result.total_hits || result.docs.length}
+							fixed
+							values={result.docs}
+							back={() =>
+								spawnBanner(
+									<QueryExternal.Banner
+										preparams={params}
+										preselectedOption={selectedOption}
+										preQ={qText}
+										prePluginParams={pluginParams}
+										preQOptions={requestOptions}
+										{...props}
+									/>,
+								)
+							}
+						/>,
+					);
+					return;
+				}
 
+				const refreshed = await Info.sync({ fresh: true }).catch(() => undefined);
+				if (refreshed) {
 					toast.success(t("queryExternal.executed"), {
 						description: t("queryExternal.selectNewSource"),
 						icon: <Icon name="Check" />,
 						richColors: true,
 					});
-
-					spawnBanner(<SelectFiles.Banner />);
-				})
-				.catch(() => {
-					toast.error(t("queryExternal.failed"), {
-						description: t("queryExternal.noMatches"),
-						icon: <Icon name="X" />,
+				} else {
+					toast.warning(t("queryExternal.executed"), {
+						description: t("operationDetails.loadFailed"),
 						richColors: true,
 					});
-				})
-				.finally(() => setLoading(0));
-		};
+				}
 
-		const updatePluginParams = (next: Record<string, any>) => {
-			setPluginParams(next);
-
-			if (
-				next.custom_parameters &&
-				typeof next.custom_parameters === "object"
-			) {
-				setParams(next.custom_parameters);
+				spawnBanner(<SelectFiles.Banner />);
+			} catch (error) {
+				toast.error(t("queryExternal.failed"), {
+					description: error instanceof Error && error.message ? error.message : undefined,
+					icon: <Icon name="X" />,
+					richColors: true,
+				});
+			} finally {
+				setLoading(0);
 			}
 		};
 
-		useEffect(() => {
-			if (!selectedOption) {
-				return setParams({});
-			}
-			const params: Record<string, any> = {};
-			selectedOption.custom_parameters.forEach((param) => {
-				params[param.name] = preparams
-					? preparams[param.name]
-					: param.default_value;
-			});
+		const updatePluginParams = ({ custom_parameters, ...next }: AdvancedParams) => {
+			setPluginParams(externalPluginParams(next));
+			if (custom_parameters) setParams(custom_parameters);
+		};
 
-			setParams(params);
-		}, [selectedOption]);
+		const applyQueryOptions = () => {
+			try {
+				const value = qOptionsText.trim();
+				const parsed: unknown = value ? JSON.parse(value) : {};
+				if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+					const options = parsed as Record<string, unknown>;
+					setQOptions(options);
+					setQOptionsText(value ? JSON.stringify(options, null, 2) : "");
+					return;
+				}
+			} catch {
+				// Restore the last valid options after an incomplete JSON edit.
+			}
+			setQOptionsText(formatQueryOptions(qOptions));
+		};
 
 		const done = (
 			<Button
 				icon="Check"
 				loading={loading === 1}
+				aria-disabled={!queryReady}
 				onClick={() => handleQuery()}
 				variant="glass"
 			/>
@@ -227,10 +344,12 @@ export namespace QueryExternal {
 				icon="PreviewEye"
 				variant="tertiary"
 				loading={loading === 2}
+				aria-disabled={!queryReady}
 				onClick={() => handleQuery(true)}
 			/>
 		);
 
+		const generic = <DynamicRequestBuilder selectedOption={selectedOption} params={params} setParams={setParams} />;
 		return (
 			<UIBanner
 				title={t("queryExternal.title")}
@@ -241,103 +360,76 @@ export namespace QueryExternal {
 				<PluginSelection
 					options={options}
 					selectedOption={selectedOption}
-					onSelect={(name) =>
-						setSelectedOption(options?.find((op) => op.filename === name)!)
-					}
+					onSelect={(name) => {
+						const next = options.find((option) => option.filename === name);
+						if (!next || next === selectedOption) return;
+						setPluginParams({});
+						setParams(pluginDefaults(next));
+						setReadyPanel(undefined);
+						setFailedPanel(undefined);
+						setSelectedOption(next);
+					}}
 				/>
-				<DynamicRequestBuilder
-					selectedOption={selectedOption}
-					params={params}
-					setParams={setParams}
-				/>
+				{activePanel && panelProps ? (
+					<Extension.Component
+						key={panelKey}
+						name={activePanel.filename}
+						props={{ ...panelProps }}
+						fallback={generic}
+						onError={() => setFailedPanel(panelKey)}
+					/>
+				) : generic}
+				{showQuery && !activePanel?.renders_query_field && queryField}
+				{limitOnly && (
+					<Stack dir="column" gap={6} ai="stretch">
+						<Input
+							label={t("queryExternal.totalLimit")}
+							inputMode="numeric"
+							value={totalLimitText}
+							valid={validLimit}
+							aria-invalid={!validLimit}
+							aria-describedby={limitHintId}
+							onChange={(event) => setTotalLimitText(event.target.value)}
+						/>
+						<span id={limitHintId} className={s.description}>
+							{t(validLimit ? "queryExternal.totalLimitHint" : "queryExternal.totalLimitInvalid")}
+						</span>
+					</Stack>
+				)}
 				<AdvancedPluginParams
 					plugin={selectedOption}
-					pluginParams={pluginParams}
+					pluginParams={{ ...pluginParams, custom_parameters: params }}
 					updatePluginParams={updatePluginParams}
 				/>
-				<Stack
-					dir="column"
-					className={s.wrapper}
-					ai="stretch"
-					gap={16}
-				>
-					<Button
-						onClick={() => setShowAdvanced(!showAdvanced)}
-						variant="tertiary"
-						icon={showAdvanced ? "ChevronUp" : "ChevronDown"}
-					>
-						{t("queryExternal.advancedOptions")}
-					</Button>
-					{showAdvanced && (
-						<>
-							<Stack
-								dir="column"
-								gap={8}
-								ai="stretch"
-							>
-								<Label value={t("queryExternal.queryJson")} />
-								<Textarea
-									value={qText}
-									onChange={(e) => {
-										setQText(e.target.value);
-									}}
-									onBlur={(e) => {
-										const value = e.currentTarget.value.trim();
-										if (!value) {
-											setQ("");
-											setQText("");
-											return;
-										}
-										setQ(value);
-										setQText(value);
-									}}
-									placeholder='{"query": {"match_all": {}}}'
-									className={s.jsonInput}
-								/>
-								<span className={s.description}>
-									{t("queryExternal.queryLanguageHint")}
-								</span>
-							</Stack>
-							<Stack
-								dir="column"
-								gap={8}
-								ai="stretch"
-							>
-								<Label value={t("queryExternal.queryOptionsJson")} />
-								<Textarea
-									value={qOptionsText}
-									onChange={(e) => {
-										setQOptionsText(e.target.value);
-									}}
-									onBlur={(e) => {
-										const value = e.currentTarget.value.trim();
-										try {
-											if (value) {
-												const parsed = JSON.parse(value);
-												setQOptions(parsed);
-												setQOptionsText(JSON.stringify(parsed, null, 2));
-											} else {
-												setQOptions({});
-												setQOptionsText("");
-											}
-										} catch {
-											setQOptionsText(
-												Object.keys(qOptions).length > 0
-													? JSON.stringify(qOptions, null, 2)
-													: "",
-											);
-										}
-									}}
-									placeholder='{"limit": 1000, "fields": ["@timestamp", "event.id"]}'
-									className={s.jsonInput}
-								/>
-								<span className={s.description}>
-									{t("queryExternal.queryOptionsHint")}
-								</span>
-							</Stack>
-						</>
-					)}
-				</Stack>
+				{!limitOnly && (
+					<Stack dir="column" className={s.wrapper} ai="stretch" gap={16}>
+						<Button
+							onClick={() => setShowAdvanced(!showAdvanced)}
+							variant="tertiary"
+							icon={showAdvanced ? "ChevronUp" : "ChevronDown"}
+						>
+							{t("queryExternal.advancedOptions")}
+						</Button>
+						{showAdvanced && (
+							<>
+								{!showQuery && queryField}
+								<Stack dir="column" gap={8} ai="stretch">
+									<Label value={t("queryExternal.queryOptionsJson")} />
+									<Textarea
+										value={qOptionsText}
+										onChange={(event) => setQOptionsText(event.target.value)}
+										onBlur={applyQueryOptions}
+										placeholder='{"limit": 1000, "fields": ["@timestamp", "event.id"]}'
+										className={s.jsonInput}
+									/>
+									<span className={s.description}>
+										{t("queryExternal.queryOptionsHint")}
+									</span>
+								</Stack>
+							</>
+						)}
+					</Stack>
+				)}
 				<p className={s.hint}>
 					{t("queryExternal.requiredParams")} <Icon name="Asterisk" />
 				</p>

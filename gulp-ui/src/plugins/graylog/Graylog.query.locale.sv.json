@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "Alla tillgängliga strömmar",
+    "graylog.clearHistory": "Rensa historik",
+    "graylog.clearStreams": "Rensa markering",
+    "graylog.custom": "Anpassat intervall",
+    "graylog.discoveryFailed": "Det gick inte att läsa in strömmar från Graylog.",
+    "graylog.emptyHistory": "Inga senaste sökningar",
+    "graylog.findStream": "Sök strömmar efter titel",
+    "graylog.from": "Från",
+    "graylog.history": "Historik",
+    "graylog.historyUnavailable": "Lokal historik är inte tillgänglig",
+    "graylog.invalidDates": "Startdatumet måste vara före slutdatumet.",
+    "graylog.last15m": "Senaste 15 minuterna",
+    "graylog.lastDay": "Senaste 24 timmarna",
+    "graylog.lastHour": "Senaste timmen",
+    "graylog.lastWeek": "Senaste 7 dagarna",
+    "graylog.mappingFile": "Mappningsfil",
+    "graylog.mappingId": "Mappnings-ID",
+    "graylog.next": "Nästa sida",
+    "graylog.noStreams": "Inga strömmar hittades.",
+    "graylog.paused": "Pausad",
+    "graylog.previous": "Föregående sida",
+    "graylog.queryHint": "Använd Graylogs syntax eller * för alla meddelanden.",
+    "graylog.refreshRange": "Uppdatera intervallet",
+    "graylog.retry": "Försök igen",
+    "graylog.search": "Sök strömmar",
+    "graylog.selectMapping": "Välj mappning",
+    "graylog.stream": "Strömmar",
+    "graylog.timeRange": "Tidsintervall",
+    "graylog.to": "Till"
+  }
+}

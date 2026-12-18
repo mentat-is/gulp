@@ -1,0 +1,18 @@
+{
+  "metadata": {
+    "plugin": ["query_graylog.py", "query_graylog.pyc"]
+  },
+  "mappings": {
+    "default": {
+      "description": "Graylog logs with a sender and application name",
+      "agent_type": "graylog",
+      "fields": {
+        "timestamp": {"ecs": "@timestamp", "is_timestamp": "generic"},
+        "source": {"ecs": "host.name", "is_gulp_type": "context_name"},
+        "application_name": {"ecs": "service.name", "is_gulp_type": "source_name"},
+        "message": {"ecs": "message"},
+        "gl2_message_id": {"ecs": "event.id"}
+      }
+    }
+  }
+}

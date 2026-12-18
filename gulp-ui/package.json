@@ -79,6 +79,7 @@
   },
   "jest": {
     "moduleNameMapper": {
+      "^@gulp/ui-plugin-sdk/v1$": "<rootDir>/src/plugin-api/v1",
       "^.+\\.module\\.(css|sass|scss)$": "<rootDir>/src/test/styleMock.ts",
       "^@/(.*)$": "<rootDir>/src/$1"
     }

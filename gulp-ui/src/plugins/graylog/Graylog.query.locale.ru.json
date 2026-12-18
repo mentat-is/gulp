@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "Все доступные потоки",
+    "graylog.clearHistory": "Очистить историю",
+    "graylog.clearStreams": "Снять выделение",
+    "graylog.custom": "Произвольный интервал",
+    "graylog.discoveryFailed": "Не удалось загрузить потоки из Graylog.",
+    "graylog.emptyHistory": "Нет недавних запросов",
+    "graylog.findStream": "Поиск потоков по названию",
+    "graylog.from": "С",
+    "graylog.history": "История",
+    "graylog.historyUnavailable": "Локальная история недоступна",
+    "graylog.invalidDates": "Дата начала должна предшествовать дате окончания.",
+    "graylog.last15m": "Последние 15 минут",
+    "graylog.lastDay": "Последние 24 часа",
+    "graylog.lastHour": "Последний час",
+    "graylog.lastWeek": "Последние 7 дней",
+    "graylog.mappingFile": "Файл сопоставления",
+    "graylog.mappingId": "Идентификатор сопоставления",
+    "graylog.next": "Следующая страница",
+    "graylog.noStreams": "Потоки не найдены.",
+    "graylog.paused": "Приостановлен",
+    "graylog.previous": "Предыдущая страница",
+    "graylog.queryHint": "Используйте синтаксис Graylog или введите * для всех сообщений.",
+    "graylog.refreshRange": "Обновить интервал",
+    "graylog.retry": "Повторить",
+    "graylog.search": "Найти потоки",
+    "graylog.selectMapping": "Выбрать сопоставление",
+    "graylog.stream": "Потоки",
+    "graylog.timeRange": "Временной интервал",
+    "graylog.to": "По"
+  }
+}

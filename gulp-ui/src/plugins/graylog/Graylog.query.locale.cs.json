@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "Všechny dostupné proudy",
+    "graylog.clearHistory": "Vymazat historii",
+    "graylog.clearStreams": "Zrušit výběr",
+    "graylog.custom": "Vlastní rozsah",
+    "graylog.discoveryFailed": "Proudy z Graylogu se nepodařilo načíst.",
+    "graylog.emptyHistory": "Žádné nedávné dotazy",
+    "graylog.findStream": "Hledat proudy podle názvu",
+    "graylog.from": "Od",
+    "graylog.history": "Historie",
+    "graylog.historyUnavailable": "Místní historie není dostupná",
+    "graylog.invalidDates": "Počáteční datum musí předcházet koncovému datu.",
+    "graylog.last15m": "Posledních 15 minut",
+    "graylog.lastDay": "Posledních 24 hodin",
+    "graylog.lastHour": "Poslední hodina",
+    "graylog.lastWeek": "Posledních 7 dní",
+    "graylog.mappingFile": "Soubor mapování",
+    "graylog.mappingId": "ID mapování",
+    "graylog.next": "Další stránka",
+    "graylog.noStreams": "Nebyly nalezeny žádné proudy.",
+    "graylog.paused": "Pozastaveno",
+    "graylog.previous": "Předchozí stránka",
+    "graylog.queryHint": "Použijte syntaxi Graylogu nebo * pro všechny zprávy.",
+    "graylog.refreshRange": "Aktualizovat rozsah",
+    "graylog.retry": "Zkusit znovu",
+    "graylog.search": "Hledat proudy",
+    "graylog.selectMapping": "Vybrat mapování",
+    "graylog.stream": "Proudy",
+    "graylog.timeRange": "Časový rozsah",
+    "graylog.to": "Do"
+  }
+}

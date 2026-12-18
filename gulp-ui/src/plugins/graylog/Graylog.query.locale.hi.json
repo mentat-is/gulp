@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "सभी सुलभ स्ट्रीम",
+    "graylog.clearHistory": "इतिहास मिटाएँ",
+    "graylog.clearStreams": "चयन हटाएँ",
+    "graylog.custom": "कस्टम समय सीमा",
+    "graylog.discoveryFailed": "Graylog से स्ट्रीम लोड नहीं हो सकीं।",
+    "graylog.emptyHistory": "हाल की कोई क्वेरी नहीं है",
+    "graylog.findStream": "शीर्षक के अनुसार स्ट्रीम खोजें",
+    "graylog.from": "से",
+    "graylog.history": "इतिहास",
+    "graylog.historyUnavailable": "स्थानीय इतिहास उपलब्ध नहीं है",
+    "graylog.invalidDates": "आरंभ तिथि, समाप्ति तिथि से पहले की होनी चाहिए।",
+    "graylog.last15m": "पिछले 15 मिनट",
+    "graylog.lastDay": "पिछले 24 घंटे",
+    "graylog.lastHour": "पिछला घंटा",
+    "graylog.lastWeek": "पिछले 7 दिन",
+    "graylog.mappingFile": "मैपिंग फ़ाइल",
+    "graylog.mappingId": "मैपिंग आईडी",
+    "graylog.next": "अगला पेज",
+    "graylog.noStreams": "कोई स्ट्रीम नहीं मिली।",
+    "graylog.paused": "रुकी हुई",
+    "graylog.previous": "पिछला पेज",
+    "graylog.queryHint": "Graylog सिंटैक्स का उपयोग करें या सभी संदेशों के लिए * डालें।",
+    "graylog.refreshRange": "समय सीमा रीफ़्रेश करें",
+    "graylog.retry": "फिर कोशिश करें",
+    "graylog.search": "स्ट्रीम खोजें",
+    "graylog.selectMapping": "मैपिंग चुनें",
+    "graylog.stream": "स्ट्रीम",
+    "graylog.timeRange": "समय सीमा",
+    "graylog.to": "तक"
+  }
+}

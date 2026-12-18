@@ -87,8 +87,9 @@ the selected backend; its CORS configuration must allow module requests from the
 UI origin. This design uses native ESM URLs and does not need Blob or eval policies.
 
 Remove previously generated paid mirrors from `src/plugins` when preparing a
-public source build. The old copy script is no longer run by `prestart` or
-`prebuild`; locally authored custom files continue to belong there.
+public source build. `npm start` can copy paid sources from a sibling checkout
+for local development. `npm run build` uses files already present in
+`src/plugins`, which also holds locally authored plugins.
 
 ## Public UI API and lifecycle
 
@@ -131,6 +132,36 @@ activate without a user; operational registrations activate once a session exist
 On logout or backend changes the owning provider disposes registrations and CSS.
 Stale pending downloads are released without mounting their components. Module
 downloads are cached by backend asset URL; CSS ownership is reference counted.
+
+## External query parameter panels
+
+Host UI API 1.1 adds the `query-external-parameters` slot. The manifest declares
+`backend_plugin` using the selected Python plugin's name without its `.py` or
+`.pyc` extension. The panel receives the active operation, controlled custom
+parameters and mapping selections, and a callback to enable the banner's query
+actions once the fields are valid. The banner owns query text, preview, run and
+advanced settings. The generic parameter editor is used when a matching panel
+is absent, incompatible, or fails to load or render.
+
+Host UI API 1.2 lets panels read `queryText` and replace it with
+`onQueryTextChange(text)`. A manifest declaring `"renders_query_field": true`
+must require API 1.2 and place the supplied `queryField` React node exactly
+once. Otherwise the banner renders the field in its standard location.
+The banner owns validation, submission and restoration after preview.
+
+Use `registerQuerySuccessHandler((query, mode) => ...)` in a React effect and
+return its cleanup function. The callback receives the trimmed submitted text
+and either `preview` after a successful response or `run` after the matching
+completion packet reports `done`. Failed and canceled submissions do not trigger
+it. A callback failure cannot change the outcome of an external request.
+
+An external query backend plugin can return
+`{"query_options_mode": "total_limit"}` from its `data()` method. Query External
+then shows a required query text field and an optional total limit field in
+place of Advanced Query Options. An empty value is omitted from the request.
+Zero sends `q_options.total_limit: 0` for an unlimited run. This setting also
+applies when the generic parameter editor is used. Without this metadata,
+the banner offers the advanced JSON options editor.
 
 ## Translation ownership
 

@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "Todos os fluxos acessíveis",
+    "graylog.clearHistory": "Limpar histórico",
+    "graylog.clearStreams": "Limpar seleção",
+    "graylog.custom": "Intervalo personalizado",
+    "graylog.discoveryFailed": "Não foi possível carregar os fluxos do Graylog.",
+    "graylog.emptyHistory": "Nenhuma consulta recente",
+    "graylog.findStream": "Pesquisar fluxos por título",
+    "graylog.from": "De",
+    "graylog.history": "Histórico",
+    "graylog.historyUnavailable": "Histórico local indisponível",
+    "graylog.invalidDates": "A data de início deve ser anterior à data de término.",
+    "graylog.last15m": "Últimos 15 minutos",
+    "graylog.lastDay": "Últimas 24 horas",
+    "graylog.lastHour": "Última hora",
+    "graylog.lastWeek": "Últimos 7 dias",
+    "graylog.mappingFile": "Arquivo de mapeamento",
+    "graylog.mappingId": "ID do mapeamento",
+    "graylog.next": "Próxima página",
+    "graylog.noStreams": "Nenhum fluxo encontrado.",
+    "graylog.paused": "Em pausa",
+    "graylog.previous": "Página anterior",
+    "graylog.queryHint": "Use a sintaxe do Graylog ou * para todas as mensagens.",
+    "graylog.refreshRange": "Atualizar intervalo",
+    "graylog.retry": "Tentar novamente",
+    "graylog.search": "Pesquisar fluxos",
+    "graylog.selectMapping": "Selecionar mapeamento",
+    "graylog.stream": "Fluxos",
+    "graylog.timeRange": "Intervalo de tempo",
+    "graylog.to": "Até"
+  }
+}

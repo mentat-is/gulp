@@ -2,6 +2,14 @@
 interface JestMock<TResult, TArguments extends unknown[]> {
 	(...arguments_: TArguments): TResult;
 	readonly mock: { calls: TArguments[] };
+	/** Replace the default implementation for this fixture. */
+	mockImplementation(implementation: (...args: TArguments) => TResult): this;
+	/** Resolve all subsequent asynchronous calls with the given value. */
+	mockResolvedValue(value: Awaited<TResult>): this;
+	/** Resolve the next asynchronous call with the given value. */
+	mockResolvedValueOnce(value: Awaited<TResult>): this;
+	/** Reject the next asynchronous call with the given error. */
+	mockRejectedValueOnce(error: unknown): this;
 }
 
 /** Minimal method-spy surface used by lifecycle tests. */
@@ -27,6 +35,8 @@ interface JestMatchers<TActual> {
 	toMatchObject(expected: object): void;
 	toBeInstanceOf(expected: object): void;
 	toBeUndefined(): void;
+	toBeDefined(): void;
+	toContain(expected: unknown): void;
 	toBeNull(): void;
 	toHaveLength(expected: number): void;
 	toHaveBeenCalled(): void;
@@ -66,6 +76,8 @@ declare function afterEach(action: () => void | Promise<void>): void;
 
 /** Minimal Jest mock factory bundled transitively by React Scripts. */
 declare const jest: {
+	/** Clear recorded calls between test cases. */
+	clearAllMocks(): void;
 	/** Replaces one imported module with a deterministic test factory. */
 	mock(moduleName: string, factory: () => unknown): void;
 	fn<TResult = void, TArguments extends unknown[] = []>(

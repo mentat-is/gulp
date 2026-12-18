@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "كل التدفقات المتاحة",
+    "graylog.clearHistory": "مسح السجل",
+    "graylog.clearStreams": "إلغاء التحديد",
+    "graylog.custom": "نطاق مخصص",
+    "graylog.discoveryFailed": "تعذر تحميل التدفقات من Graylog.",
+    "graylog.emptyHistory": "لا توجد استعلامات حديثة",
+    "graylog.findStream": "البحث عن التدفقات حسب العنوان",
+    "graylog.from": "من",
+    "graylog.history": "السجل",
+    "graylog.historyUnavailable": "السجل المحلي غير متاح",
+    "graylog.invalidDates": "أدخل تاريخ بدء يسبق تاريخ الانتهاء.",
+    "graylog.last15m": "آخر 15 دقيقة",
+    "graylog.lastDay": "آخر 24 ساعة",
+    "graylog.lastHour": "آخر ساعة",
+    "graylog.lastWeek": "آخر 7 أيام",
+    "graylog.mappingFile": "ملف التعيين",
+    "graylog.mappingId": "معرّف التعيين",
+    "graylog.next": "الصفحة التالية",
+    "graylog.noStreams": "لم يتم العثور على تدفقات.",
+    "graylog.paused": "متوقف مؤقتًا",
+    "graylog.previous": "الصفحة السابقة",
+    "graylog.queryHint": "استخدم صيغة Graylog أو * لعرض كل الرسائل.",
+    "graylog.refreshRange": "تحديث النطاق",
+    "graylog.retry": "إعادة المحاولة",
+    "graylog.search": "البحث عن تدفقات",
+    "graylog.selectMapping": "اختيار التعيين",
+    "graylog.stream": "التدفقات",
+    "graylog.timeRange": "النطاق الزمني",
+    "graylog.to": "إلى"
+  }
+}

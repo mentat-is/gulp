@@ -5,6 +5,7 @@ src/version.ts
 public/version
 **/plugins/*
 !**/plugins/coconut.*
+!src/plugins/graylog/
 .DS_Store
 .obsidian
 .pnpm-store

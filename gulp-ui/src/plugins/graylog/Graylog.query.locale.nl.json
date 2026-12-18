@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "Alle toegankelijke streams",
+    "graylog.clearHistory": "Geschiedenis wissen",
+    "graylog.clearStreams": "Selectie wissen",
+    "graylog.custom": "Aangepast tijdsbereik",
+    "graylog.discoveryFailed": "De streams uit Graylog konden niet worden geladen.",
+    "graylog.emptyHistory": "Geen recente zoekopdrachten",
+    "graylog.findStream": "Streams zoeken op titel",
+    "graylog.from": "Van",
+    "graylog.history": "Geschiedenis",
+    "graylog.historyUnavailable": "Lokale geschiedenis niet beschikbaar",
+    "graylog.invalidDates": "Kies een begindatum vóór de einddatum.",
+    "graylog.last15m": "Afgelopen 15 minuten",
+    "graylog.lastDay": "Afgelopen 24 uur",
+    "graylog.lastHour": "Afgelopen uur",
+    "graylog.lastWeek": "Afgelopen 7 dagen",
+    "graylog.mappingFile": "Mappingbestand",
+    "graylog.mappingId": "Mapping-ID",
+    "graylog.next": "Volgende pagina",
+    "graylog.noStreams": "Geen streams gevonden.",
+    "graylog.paused": "Gepauzeerd",
+    "graylog.previous": "Vorige pagina",
+    "graylog.queryHint": "Gebruik de Graylog-syntaxis of * voor alle berichten.",
+    "graylog.refreshRange": "Tijdsbereik vernieuwen",
+    "graylog.retry": "Opnieuw proberen",
+    "graylog.search": "Streams zoeken",
+    "graylog.selectMapping": "Mapping selecteren",
+    "graylog.stream": "Streams",
+    "graylog.timeRange": "Tijdsbereik",
+    "graylog.to": "Tot"
+  }
+}

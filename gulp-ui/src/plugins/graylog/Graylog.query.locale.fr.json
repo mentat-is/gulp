@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "Tous les flux accessibles",
+    "graylog.clearHistory": "Effacer l’historique",
+    "graylog.clearStreams": "Effacer la sélection",
+    "graylog.custom": "Plage personnalisée",
+    "graylog.discoveryFailed": "Impossible de charger les flux depuis Graylog.",
+    "graylog.emptyHistory": "Aucune requête récente",
+    "graylog.findStream": "Rechercher des flux par titre",
+    "graylog.from": "Du",
+    "graylog.history": "Historique",
+    "graylog.historyUnavailable": "Historique local indisponible",
+    "graylog.invalidDates": "La date de début doit précéder la date de fin.",
+    "graylog.last15m": "15 dernières minutes",
+    "graylog.lastDay": "24 dernières heures",
+    "graylog.lastHour": "Dernière heure",
+    "graylog.lastWeek": "7 derniers jours",
+    "graylog.mappingFile": "Fichier de correspondance",
+    "graylog.mappingId": "ID de correspondance",
+    "graylog.next": "Page suivante",
+    "graylog.noStreams": "Aucun flux trouvé.",
+    "graylog.paused": "En pause",
+    "graylog.previous": "Page précédente",
+    "graylog.queryHint": "Utilisez la syntaxe Graylog ou * pour tous les messages.",
+    "graylog.refreshRange": "Actualiser la plage",
+    "graylog.retry": "Réessayer",
+    "graylog.search": "Rechercher des flux",
+    "graylog.selectMapping": "Choisir une correspondance",
+    "graylog.stream": "Flux",
+    "graylog.timeRange": "Plage horaire",
+    "graylog.to": "Au"
+  }
+}

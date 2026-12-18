@@ -277,7 +277,7 @@ export namespace GulpDataset {
 			type: Type[];
 			desc: string;
 			path: string;
-			data: {};
+			data: Record<string, unknown>;
 			filename: string;
 			sigma_support: SigmaSupport.Summary;
 			custom_parameters: CustomParameters.Interface[];
@@ -3453,6 +3453,7 @@ export class Info implements InfoProps {
 	};
 
 	private _mappingFileListPromise: Promise<Mapping.Type.Plugin[]> | null = null;
+	/** Load available mappings, sharing the request only while it is in flight. */
 	mapping_file_list = async (): Promise<Mapping.Type.Plugin[]> => {
 		if (this._mappingFileListPromise) return this._mappingFileListPromise;
 
@@ -3489,9 +3490,11 @@ export class Info implements InfoProps {
 			return sorted_parsed;
 		})();
 
-		const result = await this._mappingFileListPromise;
-		this._mappingFileListPromise = null;
-		return result;
+		try {
+			return await this._mappingFileListPromise;
+		} finally {
+			this._mappingFileListPromise = null;
+		}
 	};
 
 	/**
@@ -5665,13 +5668,23 @@ export class Info implements InfoProps {
 		);
 	};
 
+	/**
+	 * Refresh operation metadata and per-source document counts.
+	 * @param options Request fresh data after a write or exclude empty sources.
+	 * @returns The refreshed selection data, or undefined for an invalid response.
+	 */
 	sync = async (
 		options?:
 			| {
 					includeEmptySources?: boolean;
+					fresh?: boolean;
 			  }
 			| void,
 	) => {
+		// An in-flight request may have read the counts before the import completed.
+		if (options?.fresh && this._syncPromise) {
+			await this._syncPromise.catch(() => undefined);
+		}
 		if (this._syncPromise) return this._syncPromise;
 
 		this._syncPromise = (async () => {
@@ -5773,9 +5786,11 @@ export class Info implements InfoProps {
 			return { operations, contexts, files };
 		})();
 
-		const result = await this._syncPromise;
-		this._syncPromise = null;
-		return result;
+		try {
+			return await this._syncPromise;
+		} finally {
+			this._syncPromise = null;
+		}
 	};
 
 	syncFile = (id: Source.Id) =>
@@ -6196,12 +6211,13 @@ export class Info implements InfoProps {
 	decreasedTimelineScale = () =>
 		this.app.timeline.scale - this.app.timeline.scale / 8;
 
+	/** Return preview documents immediately or wait for a successful import completion. */
 	query_external = async (
 		plugin: string,
-		plugin_params?: Record<string, any>,
+		plugin_params?: Record<string, unknown>,
 		preview_mode = false,
 		q?: string,
-		q_options?: Record<string, any>,
+		q_options?: Record<string, unknown>,
 	): Promise<{
 		total_hits: number;
 		docs: Doc.Type[];
@@ -6217,6 +6233,7 @@ export class Info implements InfoProps {
 		}>("/query_external", {
 			method: "POST",
 			raw: true,
+			showErrorToast: false,
 			query: {
 				ws_id: this.app.general.ws_id,
 				operation_id: operation.id,
@@ -6231,6 +6248,10 @@ export class Info implements InfoProps {
 				},
 			},
 		}).then((response) => {
+			if (!response || (response.status !== "success" && response.status !== "pending")) {
+				const details = response?.data as Partial<ResponseErrorBody> | undefined;
+				throw new Error(details?.__error?.msg);
+			}
 			if (response.data) {
 				return response.data;
 			}
@@ -6240,12 +6261,10 @@ export class Info implements InfoProps {
 					SmartSocket.Message.Type.INGEST_SOURCE_DONE,
 					(m) => m.req_id === response.req_id,
 					(m) => {
-						if (m.payload.status === "failed") {
+						if (m.payload.status !== "done") {
 							return reject();
 						}
 
-						// Trust me bro, this is masterpieceofshit
-						// well well well
 						resolve(null);
 					},
 				);

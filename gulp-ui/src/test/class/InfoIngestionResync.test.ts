@@ -153,14 +153,43 @@ function createInfo(): Info {
 }
 
 describe("Info ingestion resynchronization lifecycle", () => {
+	const originalApi = globalThis.api;
+
 	beforeEach(() => {
 		jest.useFakeTimers();
 		requestStore.reset();
 	});
 
 	afterEach(() => {
+		globalThis.api = originalApi;
 		jest.useRealTimers();
 		requestStore.reset();
+	});
+
+	it("starts a fresh read after an earlier sync while sharing ordinary reads", async () => {
+		const info = createInfo();
+		jest.spyOn(info, "mapping_file_list").mockResolvedValue([]);
+		let reads = 0;
+		const api = jest.fn(async () => ++reads === 1 ? undefined : []);
+		Object.assign(globalThis, { api });
+
+		const initial = info.sync();
+		const shared = info.sync();
+		const fresh = info.sync({ fresh: true });
+
+		expect(await initial).toBeUndefined();
+		expect(await shared).toBeUndefined();
+		expect(await fresh).toEqual({ operations: [], contexts: [], files: [] });
+		expect(api).toHaveBeenCalledTimes(2);
+	});
+
+	it("allows a manual refresh after a failed mapping request", async () => {
+		const info = createInfo();
+		const api = jest.fn(async () => { throw new Error("offline"); });
+		globalThis.api = api;
+		await expect(info.sync({ fresh: true })).rejects.toThrow("offline");
+		await expect(info.sync()).rejects.toThrow("offline");
+		expect(api).toHaveBeenCalledTimes(2);
 	});
 
 	it("does not start source polling for an ongoing query request", async () => {

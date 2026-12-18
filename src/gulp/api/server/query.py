@@ -1523,7 +1523,8 @@ queries an external source using the target source query language, ingesting dat
 
 - this API returns `pending` and results are streamed to the `ws_id` websocket.
 - `plugin` must implement `query_external` method.
-- `plugin_params.custom_parameters` must include all the parameters needed to connect to the external source.
+- `plugin_params.custom_parameters` must contain the inputs documented by the selected plugin.
+  Plugins can resolve their connection settings on the server.
 - token must have `ingest` permission (unless `q_options.preview_mode` is set).
 
 ### q_options
@@ -1630,6 +1631,9 @@ async def query_external_handler(
 
             # and return pending
             return JSONResponse(JSendResponse.pending(req_id=req_id))
+    except JSendException as ex:
+        ex.req_id = req_id
+        raise
     except Exception as ex:
         raise JSendException(req_id=req_id) from ex
 

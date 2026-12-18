@@ -188,6 +188,30 @@ describe("UI plugin integration", () => {
 		expect(done).toHaveBeenCalledTimes(1);
 	});
 
+	it("matches a query panel to the compiled backend plugin and uses fallback when it breaks", async () => {
+		const onError = jest.fn();
+		const broken = localPlugin("Example.query.tsx", Extension.Slot.QueryExternalParameters);
+		broken.metadata.backend_plugin = "query_example";
+		broken.load = async () => ({ default: () => { throw new Error("broken query panel"); } });
+		mockLocal = [broken];
+
+		/** Render the matching plugin or the generic form used in its absence. */
+		function Panel({ backend }: { backend: string }) {
+			const matching = Extension.getQueryExternalParameters(Extension.use().extensions, backend);
+			const fallback = <span data-generic />;
+			return matching
+				? <Extension.Component name={matching.filename} fallback={fallback} onError={onError} />
+				: fallback;
+		}
+
+		await act(async () => root.render(<Extension.Provider>
+			<Panel backend="query_example.pyc" />
+			<Panel backend="query_other.py" />
+		</Extension.Provider>));
+		expect(container.querySelectorAll("[data-generic]")).toHaveLength(2);
+		expect(onError).toHaveBeenCalledTimes(1);
+	});
+
 	it("checks the versioned ABI before importing an incompatible bundle", () => {
 		let rejected = false;
 		try {

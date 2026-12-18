@@ -23,49 +23,40 @@ export namespace Mapping {
 
   export class Entity {
     public static parse(raw: Mapping.Raw[]): Mapping.Type.Plugin[] {
-      const plugins: Mapping.Type.Plugin[] = []
-
-      raw.forEach((r) => {
-        const isPluginExist = plugins.find((p) => p.name === r.metadata.plugin[0])
-
-        if (!isPluginExist) {
-          plugins.push({
-            name: r.metadata.plugin[0],
-            methods: [],
-          })
-        }
-
-        const shit = plugins.find(
-          (p) => p.name === r.metadata.plugin[0],
-        ) as Mapping.Type.Plugin
-
-        shit.methods.push({
-          name: r.filename,
-          mappings: r.mapping_ids,
-        })
-      })
-
-      return plugins
+      const plugins = new Map<string, Mapping.Type.Plugin>()
+      for (const { metadata, filename, mapping_ids } of raw) {
+        const name = metadata.plugin[0]
+        const plugin = plugins.get(name) ?? { name, methods: [] }
+        plugin.methods.push({ name: filename, mappings: mapping_ids })
+        plugins.set(name, plugin)
+      }
+      return [...plugins.values()]
     }
 
     public static plugins = (app: App.Type): Mapping.Type.Plugin['name'][] =>
       app.target.mappings.map((p) => p.name).sort((a, b) => a.localeCompare(b))
 
+    /** Match mapping metadata to the source or bytecode name of the same plugin. */
+    public static files = (app: App.Type, plugin?: string): Mapping.Type.Method[] => {
+      if (!plugin) return []
+      const name = plugin.replace(/\.pyc?$/, '')
+      return app.target.mappings
+        .filter((entry) => entry.name.replace(/\.pyc?$/, '') === name)
+        .flatMap((entry) => entry.methods)
+    }
+
     public static methods = (
       app: App.Type,
       plugin?: Mapping.Type.Plugin['name'],
     ): Mapping.Type.Method['name'][] =>
-      (app.target.mappings
-        .find((p) => p.name === plugin)
-        ?.methods.map((m) => m.name) || []).sort((a, b) => a.localeCompare(b))
+      Mapping.Entity.files(app, plugin).map((m) => m.name).sort((a, b) => a.localeCompare(b))
 
     public static mappings = (
       app: App.Type,
       plugin?: Mapping.Type.Plugin['name'],
       method?: Mapping.Type.Method['name'],
     ): string[] =>
-      (app.target.mappings
-        .find((p) => p.name === plugin)
-        ?.methods.find((m) => m.name === method)?.mappings || []).sort((a, b) => a.localeCompare(b))
+      [...(Mapping.Entity.files(app, plugin).find((m) => m.name === method)?.mappings ?? [])]
+        .sort((a, b) => a.localeCompare(b))
   }
 }

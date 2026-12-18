@@ -1,9 +1,13 @@
 import { act, cloneElement, useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { toast } from "sonner";
 import type { GulpDataset } from "@/class/Info";
 import { DisplayPluginConfigurationDetailDialog } from "@/dialogs/PluginConfigurationDetail.dialog";
 import { CustomParameters } from "@/components/CustomParameters";
+import { Extension } from "@/context/Extension.context";
+import type { QueryExternalParameterProps } from "@/plugin-api/v1";
 import { QueryExternal } from "@/banners/QueryExternal.banner";
+import { SelectFiles } from "@/banners/SelectFiles.banner";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
 	.IS_REACT_ACT_ENVIRONMENT = true;
@@ -16,12 +20,30 @@ const mockSpawnBanner = jest.fn<void, [ReactNode]>();
 const mockDestroyBanner = jest.fn();
 const mockOnUpdated = jest.fn();
 const mockOnClose = jest.fn();
+const mockExternalQuery = jest.fn<void, [string, boolean, string, Record<string, unknown>]>();
+const mockApp = {
+	general: { user: { token: "session" } },
+	target: {
+		mappings: [],
+		plugins: [] as GulpDataset.PluginList.Interface[],
+		operations: [{ id: "operation-one", selected: true }],
+	},
+};
 const mockGetConfiguration = jest.fn<void, [string]>();
 const mockUpdateConfiguration = jest.fn<
 	void,
 	[string, GulpDataset.SharedObject.UpdatePayload]
 >();
 const mockInfo = {
+	sync: jest.fn<Promise<{ files: unknown[] }>>(),
+	/** Capture the query options sent by the external query banner. */
+	query_external: async (
+		plugin: string, _params: Record<string, unknown>, preview: boolean, query: string,
+		options: Record<string, unknown>,
+	) => {
+		mockExternalQuery(plugin, preview, query, options);
+		return preview ? { docs: [], total_hits: 0 } : null;
+	},
 	/**
 	 * Records the requested identifier and returns the current API fixture.
 	 * @param objId Shared-object identifier requested by the dialog.
@@ -57,6 +79,7 @@ jest.mock("@/context/Application.context", () => {
 			}),
 			use: () => ({
 				Info: mockInfo,
+				app: mockApp,
 				spawnBanner: mockSpawnBanner,
 				destroyBanner: mockDestroyBanner,
 				currentDocument: globalThis.document,
@@ -76,9 +99,10 @@ jest.mock("@/entities/Glyph", () => ({
 // Keep unrelated timeline entities outside the UI/API integration boundary.
 jest.mock("@/entities/Doc", () => ({ Doc: {} }));
 jest.mock("@/entities/Source", () => ({ Source: {} }));
-jest.mock("@/banners/Preview.banner", () => ({ Preview: {} }));
-jest.mock("@/banners/SelectFiles.banner", () => ({ SelectFiles: {} }));
+jest.mock("@/banners/Preview.banner", () => ({ Preview: { Banner: () => null } }));
+jest.mock("@/banners/SelectFiles.banner", () => ({ SelectFiles: { Banner: () => null } }));
 jest.mock("@/components/AdvancedPluginParams", () => ({ AdvancedPluginParams: () => null }));
+jest.mock("@/entities/addon/Internal", () => ({ Internal: { Settings: { server: "http://backend.test" } } }));
 
 jest.mock("@/locales/core", () => {
 	const { strings } = require("@/locales/en.json") as {
@@ -95,7 +119,7 @@ jest.mock("@/locales", () => {
 });
 
 jest.mock("sonner", () => ({
-	toast: { success: jest.fn(), error: jest.fn() },
+	toast: { success: jest.fn(), warning: jest.fn(), error: jest.fn() },
 }));
 
 jest.mock("@/ui/utils", () => ({
@@ -573,3 +597,164 @@ describe("External query shared parameter controls integration", () => {
 	});
 });
 
+
+describe("External query options by backend plugin", () => {
+	const standard: GulpDataset.PluginList.Interface = {
+		filename: "query_standard.py", display_name: "Standard Connector", type: ["external"],
+		desc: "", path: "", data: {}, custom_parameters: [], sigma_support: [],
+		depends_on: [], tags: [], version: "",
+	};
+	const limitOnly = {
+		...standard,
+		filename: "query_example.pyc",
+		display_name: "Example Connector",
+		data: { query_options_mode: "total_limit" },
+	};
+	let container: HTMLDivElement;
+	let root: Root;
+
+	beforeEach(() => {
+		mockInfo.sync = jest.fn(async () => ({ files: [] }));
+		mockApp.target.plugins = [limitOnly, standard];
+		container = document.body.appendChild(document.createElement("div"));
+		root = createRoot(container);
+	});
+
+	afterEach(() => {
+		act(() => root.unmount());
+		container.remove();
+	});
+
+	/** Open the real banner with the generic parameter editor and a preselected plugin. */
+	async function renderQuery(plugin: GulpDataset.PluginList.Interface, preQOptions?: Record<string, unknown>) {
+		await act(async () => root.render(<QueryExternal.Banner
+			container={container} preselectedOption={plugin} preQ="source:host" preQOptions={preQOptions}
+		/>));
+	}
+
+	it("waits for post-import counts before opening source selection", async () => {
+		await renderQuery(standard);
+		let finishRefresh!: () => void;
+		mockInfo.sync = jest.fn(() => new Promise<{ files: unknown[] }>((resolve) => {
+			finishRefresh = () => resolve({ files: [{ total: 2 }, { total: 1 }] });
+		}));
+		const [, run] = container.querySelectorAll<HTMLButtonElement>("button[aria-disabled]");
+		await act(async () => run.click());
+		expect(mockInfo.sync).toHaveBeenCalledWith({ fresh: true });
+		expect(mockSpawnBanner).not.toHaveBeenCalled();
+		await act(async () => finishRefresh());
+		expect(mockSpawnBanner).toHaveBeenCalledWith(<SelectFiles.Banner />);
+		expect(toast.success).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps source selection available when only the refresh fails", async () => {
+		await renderQuery(standard);
+		mockInfo.sync = jest.fn(async () => { throw new Error("refresh failed"); });
+		const [, run] = container.querySelectorAll<HTMLButtonElement>("button[aria-disabled]");
+		await act(async () => run.click());
+		expect(mockSpawnBanner).toHaveBeenCalledWith(<SelectFiles.Banner />);
+		expect(toast.warning).toHaveBeenCalledTimes(1);
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it("uses the optional total limit declared in backend metadata without a UI panel", async () => {
+		await renderQuery(limitOnly, { total_limit: 42, limit: 500 });
+		expect(container.textContent?.includes("Advanced Query Options")).toBe(false);
+		expect(container.querySelector("[role=combobox] svg.lucide-puzzle")).not.toBeNull();
+		expect(container.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("source:host");
+		const limit = container.querySelector<HTMLInputElement>("input[inputmode=numeric]")!;
+		const [preview, run] = container.querySelectorAll<HTMLButtonElement>("button[aria-disabled]");
+		expect(limit.value).toBe("42");
+		await act(async () => run.click());
+		expect(mockExternalQuery.mock.calls.at(-1)).toEqual([limitOnly.filename, false, "source:host", { total_limit: 42 }]);
+
+		changeControl(limit, "0");
+		await act(async () => preview.click());
+		expect(mockExternalQuery.mock.calls.at(-1)).toEqual([limitOnly.filename, true, "source:host", { total_limit: 0 }]);
+
+		changeControl(limit, "");
+		await act(async () => run.click());
+		expect(mockExternalQuery.mock.calls.at(-1)).toEqual([limitOnly.filename, false, "source:host", {}]);
+
+		changeControl(limit, "-1");
+		expect(limit.getAttribute("aria-invalid")).toBe("true");
+		expect(run.getAttribute("aria-disabled")).toBe("true");
+		await act(async () => run.click());
+		expect(mockExternalQuery).toHaveBeenCalledTimes(3);
+	});
+
+	it("places one controlled query editor in an opted-in panel and only reports successful submissions", async () => {
+		const success = jest.fn();
+		/** A query panel can reapply text and subscribe to the originating request. */
+		function Panel({ queryText, queryField, onQueryTextChange, onValidityChange, registerQuerySuccessHandler }: QueryExternalParameterProps) {
+			useEffect(() => {
+				onValidityChange(true);
+				return registerQuerySuccessHandler(success);
+			}, [onValidityChange, registerQuerySuccessHandler]);
+			return <section data-panel={queryText}>
+				<button onClick={() => onQueryTextChange(" source:second ")}>Restore</button>
+				{queryField}
+			</section>;
+		}
+		const local = jest.spyOn(Extension, "getLocalUiPlugins").mockReturnValue([{
+			metadata: {
+				filename: "Example.tsx", display_name: "Example", plugin: "Example", extension: true,
+				version: "1.0.0", desc: "", type: [Extension.Slot.QueryExternalParameters],
+				backend_plugin: "query_example", renders_query_field: true,
+			},
+			load: async () => ({ default: (props: Record<string, unknown>) => <Panel {...props as unknown as QueryExternalParameterProps} /> }),
+		}]);
+		const previousFetch = globalThis.fetch;
+		globalThis.fetch = async () => ({ ok: true, json: async () => ({ status: "success", data: [] }) }) as Response;
+		try {
+			await act(async () => root.render(<Extension.Provider>
+				<QueryExternal.Banner container={container} preselectedOption={limitOnly} preQ="*" />
+			</Extension.Provider>));
+			expect(container.querySelectorAll("textarea")).toHaveLength(1);
+			expect(container.querySelector("[data-panel] textarea")).not.toBeNull();
+			act(() => container.querySelector<HTMLButtonElement>("[data-panel] button")!.click());
+			expect(container.querySelector("textarea")?.value).toBe(" source:second ");
+			const [preview, run] = container.querySelectorAll<HTMLButtonElement>("button[aria-disabled]");
+			await act(async () => preview.click());
+			expect(mockInfo.sync).not.toHaveBeenCalled();
+			await act(async () => run.click());
+			expect(success.mock.calls).toEqual([["source:second", "preview"], ["source:second", "run"]]);
+			const failure = jest.spyOn(mockInfo, "query_external").mockImplementation(async () => {
+				throw new Error("failed");
+			});
+			try {
+				await act(async () => run.click());
+				expect(success).toHaveBeenCalledTimes(2);
+				expect(mockInfo.sync).toHaveBeenCalledTimes(1);
+			} finally {
+				failure.mockRestore();
+			}
+		} finally {
+			globalThis.fetch = previousFetch;
+			local.mockRestore();
+		}
+	});
+
+	it("keeps the advanced JSON options by default and renders the plugin icon", async () => {
+		await renderQuery(standard, { limit: 500 });
+		expect(container.querySelector("input[inputmode=numeric]")).toBeNull();
+		const advanced = Array.from(container.querySelectorAll("button"))
+			.find((button) => button.textContent?.includes("Advanced Query Options"));
+		expect(advanced).not.toBeUndefined();
+		act(() => advanced?.click());
+		expect(container.textContent?.includes("Query Options in JSON format")).toBe(true);
+		const [, options] = container.querySelectorAll<HTMLTextAreaElement>("textarea");
+		changeControl(options, '{"limit":250}');
+		act(() => options.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+		const [preview] = container.querySelectorAll<HTMLButtonElement>("button[aria-disabled]");
+		await act(async () => preview.click());
+		expect(mockExternalQuery.mock.calls.at(-1)).toEqual([standard.filename, true, "source:host", { limit: 250 }]);
+
+		act(() => container.querySelector("[role=combobox]")?.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+		));
+		const option = Array.from(document.querySelectorAll("[role=option]"))
+			.find((option) => option.textContent === limitOnly.display_name);
+		expect(option?.querySelector("svg.lucide-puzzle")).toBeInstanceOf(SVGElement);
+	});
+});

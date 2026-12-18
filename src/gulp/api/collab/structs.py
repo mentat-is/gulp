@@ -1079,7 +1079,10 @@ class GulpCollabBase(DeclarativeBase, MappedAsDataclass, AsyncAttrs, SerializeMi
         MutyLogger.get_instance().debug(
             "creating object in table=%s, dict=%s",
             cls.__tablename__,
-            muty.string.make_shorter(str(d), max_len=260),
+            muty.string.make_shorter(
+                str({key: value for key, value in d.items() if key != "obj"}),
+                max_len=260,
+            ),
         )
 
         async with cls.advisory_lock(sess, obj_id):
@@ -1309,7 +1312,10 @@ class GulpCollabBase(DeclarativeBase, MappedAsDataclass, AsyncAttrs, SerializeMi
                 "---> updated (type=%s, ws_id=%s): %s",
                 self.type,
                 ws_id,
-                muty.string.make_shorter(str(updated_dict), max_len=260),
+                muty.string.make_shorter(
+                    str({key: value for key, value in updated_dict.items() if key != "obj"}),
+                    max_len=260,
+                ),
             )
 
         # send update to websocket
@@ -2314,9 +2320,9 @@ class GulpCollabBase(DeclarativeBase, MappedAsDataclass, AsyncAttrs, SerializeMi
                 data.append(o.to_dict(nested=recursive))
 
             MutyLogger.get_instance().debug(
-                "get_by_filter_wrapper, user_id: %s, result: %s",
+                "get_by_filter_wrapper, user_id: %s, count: %d",
                 s.user.id,
-                muty.string.make_shorter(str(data), max_len=260),
+                len(data),
             )
 
             return data

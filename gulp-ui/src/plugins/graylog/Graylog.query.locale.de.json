@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "Alle zugänglichen Streams",
+    "graylog.clearHistory": "Verlauf löschen",
+    "graylog.clearStreams": "Auswahl aufheben",
+    "graylog.custom": "Benutzerdefinierter Zeitraum",
+    "graylog.discoveryFailed": "Streams konnten nicht aus Graylog geladen werden.",
+    "graylog.emptyHistory": "Keine aktuellen Abfragen",
+    "graylog.findStream": "Streams nach Titel suchen",
+    "graylog.from": "Von",
+    "graylog.history": "Verlauf",
+    "graylog.historyUnavailable": "Lokaler Verlauf nicht verfügbar",
+    "graylog.invalidDates": "Das Startdatum muss vor dem Enddatum liegen.",
+    "graylog.last15m": "Letzte 15 Minuten",
+    "graylog.lastDay": "Letzte 24 Stunden",
+    "graylog.lastHour": "Letzte Stunde",
+    "graylog.lastWeek": "Letzte 7 Tage",
+    "graylog.mappingFile": "Zuordnungsdatei",
+    "graylog.mappingId": "Zuordnungs-ID",
+    "graylog.next": "Nächste Seite",
+    "graylog.noStreams": "Keine Streams gefunden.",
+    "graylog.paused": "Pausiert",
+    "graylog.previous": "Vorherige Seite",
+    "graylog.queryHint": "Verwenden Sie die Graylog-Syntax oder * für alle Nachrichten.",
+    "graylog.refreshRange": "Zeitraum aktualisieren",
+    "graylog.retry": "Erneut versuchen",
+    "graylog.search": "Streams suchen",
+    "graylog.selectMapping": "Zuordnung auswählen",
+    "graylog.stream": "Streams",
+    "graylog.timeRange": "Zeitraum",
+    "graylog.to": "Bis"
+  }
+}

@@ -242,15 +242,22 @@ class GulpServer:
         elif isinstance(ex, WrongUsernameOrPassword) or isinstance(ex, SessionExpired):
             status_code = 401
 
-        try:
-            body = await r.json()
-            body = orjson.dumps(body, option=orjson.OPT_INDENT_2).decode()
-        except:
+        # Shared-object credentials can be present even in invalid requests.
+        if r.url.path.rsplit("/", 1)[-1] in {
+            "shared_object_create",
+            "shared_object_update",
+        }:
+            body = "<omitted>"
+        else:
             try:
-                body = await r.body()
-                body = body.decode(errors="replace")
+                body = await r.json()
+                body = orjson.dumps(body, option=orjson.OPT_INDENT_2).decode()
             except:
-                body = ""
+                try:
+                    body = await r.body()
+                    body = body.decode(errors="replace")
+                except:
+                    body = ""
 
         print_error: bool = True
         # take the first 1k bytes of the body

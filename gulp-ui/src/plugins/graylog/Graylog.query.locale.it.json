@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "Tutti gli stream accessibili",
+    "graylog.clearHistory": "Cancella cronologia",
+    "graylog.clearStreams": "Azzera selezione",
+    "graylog.custom": "Intervallo personalizzato",
+    "graylog.discoveryFailed": "Impossibile caricare gli stream da Graylog.",
+    "graylog.emptyHistory": "Nessuna query recente",
+    "graylog.findStream": "Cerca stream per titolo",
+    "graylog.from": "Da",
+    "graylog.history": "Cronologia",
+    "graylog.historyUnavailable": "Cronologia locale non disponibile",
+    "graylog.invalidDates": "La data iniziale deve precedere quella finale.",
+    "graylog.last15m": "Ultimi 15 minuti",
+    "graylog.lastDay": "Ultime 24 ore",
+    "graylog.lastHour": "Ultima ora",
+    "graylog.lastWeek": "Ultimi 7 giorni",
+    "graylog.mappingFile": "File di mapping",
+    "graylog.mappingId": "ID mapping",
+    "graylog.next": "Pagina successiva",
+    "graylog.noStreams": "Nessuno stream trovato.",
+    "graylog.paused": "In pausa",
+    "graylog.previous": "Pagina precedente",
+    "graylog.queryHint": "Usa la sintassi Graylog o * per tutti i messaggi.",
+    "graylog.refreshRange": "Aggiorna intervallo",
+    "graylog.retry": "Riprova",
+    "graylog.search": "Cerca stream",
+    "graylog.selectMapping": "Seleziona mapping",
+    "graylog.stream": "Stream",
+    "graylog.timeRange": "Intervallo temporale",
+    "graylog.to": "A"
+  }
+}

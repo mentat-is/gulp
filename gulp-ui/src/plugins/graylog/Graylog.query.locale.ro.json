@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "Toate fluxurile accesibile",
+    "graylog.clearHistory": "Șterge istoricul",
+    "graylog.clearStreams": "Șterge selecția",
+    "graylog.custom": "Interval personalizat",
+    "graylog.discoveryFailed": "Nu s-au putut încărca fluxurile din Graylog.",
+    "graylog.emptyHistory": "Nu există interogări recente",
+    "graylog.findStream": "Caută fluxuri după titlu",
+    "graylog.from": "De la",
+    "graylog.history": "Istoric",
+    "graylog.historyUnavailable": "Istoricul local nu este disponibil",
+    "graylog.invalidDates": "Data de început trebuie să fie anterioară datei de sfârșit.",
+    "graylog.last15m": "Ultimele 15 minute",
+    "graylog.lastDay": "Ultimele 24 de ore",
+    "graylog.lastHour": "Ultima oră",
+    "graylog.lastWeek": "Ultimele 7 zile",
+    "graylog.mappingFile": "Fișier de mapare",
+    "graylog.mappingId": "ID mapare",
+    "graylog.next": "Pagina următoare",
+    "graylog.noStreams": "Nu s-au găsit fluxuri.",
+    "graylog.paused": "În pauză",
+    "graylog.previous": "Pagina anterioară",
+    "graylog.queryHint": "Folosește sintaxa Graylog sau * pentru toate mesajele.",
+    "graylog.refreshRange": "Actualizează intervalul",
+    "graylog.retry": "Încearcă din nou",
+    "graylog.search": "Caută fluxuri",
+    "graylog.selectMapping": "Selectează maparea",
+    "graylog.stream": "Fluxuri",
+    "graylog.timeRange": "Interval de timp",
+    "graylog.to": "Până la"
+  }
+}

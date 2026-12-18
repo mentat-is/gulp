@@ -12,7 +12,7 @@ const locales = Object.fromEntries(
     .map((file) => [file.replace(/\.json$/, ""), JSON.parse(readFileSync(join(localeDir, file), "utf8"))]),
 );
 
-for (const file of readdirSync(pluginDir).filter((file) => file.includes(".locale.") && file.endsWith(".json"))) {
+for (const file of readdirSync(pluginDir, { recursive: true }).filter((file) => /\.locale\.[^./]+\.json$/.test(file))) {
   const language = file.replace(/^.+\.locale\./, "").replace(/\.json$/, "");
   if (!locales[language]) continue;
   const pluginLocale = JSON.parse(readFileSync(join(pluginDir, file), "utf8"));

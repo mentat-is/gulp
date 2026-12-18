@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "All accessible streams",
+    "graylog.clearHistory": "Clear history",
+    "graylog.clearStreams": "Clear selection",
+    "graylog.custom": "Custom range",
+    "graylog.discoveryFailed": "Could not load streams from Graylog.",
+    "graylog.emptyHistory": "No recent queries",
+    "graylog.findStream": "Search streams by title",
+    "graylog.from": "From",
+    "graylog.history": "History",
+    "graylog.historyUnavailable": "Local history unavailable",
+    "graylog.invalidDates": "Enter a start date before the end date.",
+    "graylog.last15m": "Last 15 minutes",
+    "graylog.lastDay": "Last 24 hours",
+    "graylog.lastHour": "Last hour",
+    "graylog.lastWeek": "Last 7 days",
+    "graylog.mappingFile": "Mapping file",
+    "graylog.mappingId": "Mapping ID",
+    "graylog.next": "Next page",
+    "graylog.noStreams": "No streams found.",
+    "graylog.paused": "Paused",
+    "graylog.previous": "Previous page",
+    "graylog.queryHint": "Use Graylog syntax or * for all messages.",
+    "graylog.refreshRange": "Refresh range",
+    "graylog.retry": "Retry",
+    "graylog.search": "Search streams",
+    "graylog.selectMapping": "Select mapping",
+    "graylog.stream": "Streams",
+    "graylog.timeRange": "Time range",
+    "graylog.to": "To"
+  }
+}

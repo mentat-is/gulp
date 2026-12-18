@@ -326,6 +326,8 @@ class Plugin(GulpPluginBase):
     ) -> JSONResponse:
         params = locals()
         params.pop("self")
+        # Shared objects can contain server credentials in their opaque payload.
+        params.pop("obj")
         ServerUtils.dump_params(params)
 
         try:
@@ -341,7 +343,9 @@ class Plugin(GulpPluginBase):
                 obj=obj,
                 obj_type=obj_type,
             )
-            return JSONResponse(JSendResponse.success(req_id=req_id, data=d))
+            return JSONResponse(
+                JSendResponse.success(req_id=req_id, data=d, print_response=False)
+            )
         except Exception as ex:
             raise JSendException(req_id=req_id) from ex
 
@@ -367,6 +371,7 @@ class Plugin(GulpPluginBase):
     ) -> JSONResponse:
         params = locals()
         params.pop("self")
+        params.pop("obj")
         ServerUtils.dump_params(params)
 
         try:
@@ -394,7 +399,9 @@ class Plugin(GulpPluginBase):
                     s_obj.glyph_id = glyph_id
 
                 dd: dict = await s_obj.update(sess)
-                return JSONResponse(JSendResponse.success(req_id=req_id, data=dd))
+                return JSONResponse(
+                    JSendResponse.success(req_id=req_id, data=dd, print_response=False)
+                )
         except Exception as ex:
             raise JSendException(req_id=req_id) from ex
 
@@ -438,7 +445,7 @@ class Plugin(GulpPluginBase):
                     obj_id,
                 )
                 return JSendResponse.success(
-                    req_id=req_id, data=s_obj.to_dict(exclude_none=True)
+                    req_id=req_id, data=s_obj.to_dict(exclude_none=True), print_response=False
                 )
         except Exception as ex:
             raise JSendException(req_id=req_id) from ex
@@ -461,7 +468,7 @@ class Plugin(GulpPluginBase):
                 token,
                 flt,
             )
-            return JSendResponse.success(req_id=req_id, data=d)
+            return JSendResponse.success(req_id=req_id, data=d, print_response=False)
         except Exception as ex:
             raise JSendException(req_id=req_id) from ex
 

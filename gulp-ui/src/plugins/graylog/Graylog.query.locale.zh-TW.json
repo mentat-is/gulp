@@ -1,0 +1,33 @@
+{
+  "strings": {
+    "graylog.allStreams": "所有可存取的串流",
+    "graylog.clearHistory": "清除歷程記錄",
+    "graylog.clearStreams": "清除選取項目",
+    "graylog.custom": "自訂範圍",
+    "graylog.discoveryFailed": "無法從 Graylog 載入串流。",
+    "graylog.emptyHistory": "沒有最近的查詢",
+    "graylog.findStream": "依標題搜尋串流",
+    "graylog.from": "從",
+    "graylog.history": "歷程記錄",
+    "graylog.historyUnavailable": "無法使用本機歷程記錄",
+    "graylog.invalidDates": "開始日期必須早於結束日期。",
+    "graylog.last15m": "最近 15 分鐘",
+    "graylog.lastDay": "最近 24 小時",
+    "graylog.lastHour": "最近 1 小時",
+    "graylog.lastWeek": "最近 7 天",
+    "graylog.mappingFile": "對應檔案",
+    "graylog.mappingId": "對應 ID",
+    "graylog.next": "下一頁",
+    "graylog.noStreams": "找不到串流。",
+    "graylog.paused": "已暫停",
+    "graylog.previous": "上一頁",
+    "graylog.queryHint": "請使用 Graylog 語法，或輸入 * 查詢所有訊息。",
+    "graylog.refreshRange": "重新整理範圍",
+    "graylog.retry": "重試",
+    "graylog.search": "搜尋串流",
+    "graylog.selectMapping": "選取對應",
+    "graylog.stream": "串流",
+    "graylog.timeRange": "時間範圍",
+    "graylog.to": "至"
+  }
+}

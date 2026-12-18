@@ -25,8 +25,9 @@ declare const require: {
 const localeContext = () =>
   require.context("./", false, /^\.\/.+\.json$/);
 
+/** Load translations from the same directory tree as local plugin manifests. */
 const pluginLocaleContext = () =>
-  require.context("../plugins", false, /^\.\/.+\.locale\.[^.]+\.json$/);
+  require.context("../plugins", true, /^\.\/.+\.locale\.[^./]+\.json$/);
 
 const languageStorageKey = "settings.ui_language";
 
